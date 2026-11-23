@@ -4921,28 +4921,105 @@ func formatOptionalTime(value time.Time) string {
 }
 
 func loadXDREvents(cfg *Config, limit, offset int) ([]map[string]interface{}, int, error) {
-	streamEvents, streamTotal, streamErr := loadXDREventsFromStream(cfg, limit, offset)
-	if streamErr == nil && (len(streamEvents) > 0 || streamTotal > 0) {
-		return streamEvents, streamTotal, nil
+	if limit <= 0 {
+		limit = 50
 	}
+	if offset < 0 {
+		offset = 0
+	}
+	// Redis keeps only the recent tail (events:xdr is trimmed to a few hours)
+	// while Postgres holds the retention window, so the read path must always
+	// consult both. A non-empty Redis stream must never hide DB history.
+	streamEvents, streamTotal, streamErr := loadXDREventsFromStream(cfg, limit+offset, 0)
+	redisEvents, redisTotal, redisErr := loadXDREventsFromRedis(cfg, limit+offset, 0)
+	pgEvents, pgTotal, pgErr := loadXDREventsFromPostgres(cfg, limit+offset, 0)
 
-	events, total, err := loadXDREventsFromRedis(cfg, limit, offset)
-	if err == nil && (len(events) > 0 || total > 0) {
-		return events, total, nil
+	hot := make([]map[string]interface{}, 0, len(streamEvents)+len(redisEvents))
+	if streamErr == nil {
+		hot = append(hot, streamEvents...)
 	}
+	if redisErr == nil {
+		hot = append(hot, redisEvents...)
+	}
+	if pgErr != nil {
+		if len(hot) == 0 {
+			return nil, 0, errors.Join(streamErr, redisErr, pgErr)
+		}
+		// Postgres is unavailable: degrade to the Redis tail instead of failing.
+		total := streamTotal
+		if streamErr != nil {
+			total = redisTotal
+		}
+		merged, _ := mergeXDREventSources(hot, nil, limit, offset)
+		return merged, total, nil
+	}
+	merged, _ := mergeXDREventSources(hot, pgEvents, limit, offset)
+	return merged, pgTotal, nil
+}
 
-	pgEvents, pgTotal, pgErr := loadXDREventsFromPostgres(cfg, limit, offset)
-	if pgErr == nil {
-		return pgEvents, pgTotal, nil
+// xdrEventPersistKey reconstructs the events-table UID under which the legacy
+// materializer stored the source message, so a hot Redis copy and the cold
+// Postgres row of the same event can be deduplicated.
+func xdrEventPersistKey(event map[string]interface{}) string {
+	metadata := asMap(event["metadata"])
+	stream := xdrPickString(metadata, "source_stream")
+	msgID := xdrPickString(metadata, "source_message_id")
+	if stream == "" || msgID == "" {
+		return ""
 	}
+	return transport.DeterministicUID("events", stream, msgID)
+}
 
-	if err != nil {
-		return nil, 0, err
+// xdrEventMergeKey returns the identity used to deduplicate merged XDR events.
+func xdrEventMergeKey(event map[string]interface{}) string {
+	if uid := xdrPickString(event, "event_uid"); uid != "" {
+		return uid
 	}
-	if streamErr != nil {
-		return nil, 0, streamErr
+	if key := xdrEventPersistKey(event); key != "" {
+		return key
 	}
-	return nil, 0, pgErr
+	if id := xdrPickString(event, "id"); id != "" {
+		return "id:" + id
+	}
+	return ""
+}
+
+// mergeXDREventSources unions hot Redis-tail events with cold Postgres rows
+// (the hot copy wins on a collision), orders the union newest-first by
+// created_at and applies limit/offset exactly once. The returned total is the
+// size of the deduplicated union before pagination.
+func mergeXDREventSources(hotEvents, coldEvents []map[string]interface{}, limit, offset int) ([]map[string]interface{}, int) {
+	seen := make(map[string]struct{}, len(hotEvents)+len(coldEvents))
+	merged := make([]map[string]interface{}, 0, len(hotEvents)+len(coldEvents))
+	add := func(event map[string]interface{}) {
+		key := xdrEventMergeKey(event)
+		if key != "" {
+			if _, ok := seen[key]; ok {
+				return
+			}
+			seen[key] = struct{}{}
+		}
+		merged = append(merged, event)
+	}
+	for _, event := range hotEvents {
+		add(event)
+	}
+	for _, event := range coldEvents {
+		add(event)
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		return parseXDRTime(xdrPickString(merged[i], "created_at", "timestamp")).
+			After(parseXDRTime(xdrPickString(merged[j], "created_at", "timestamp")))
+	})
+	total := len(merged)
+	if offset >= total {
+		return []map[string]interface{}{}, total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return merged[offset:end], total
 }
 
 func loadXDRAlertsForThreats(cfg *Config, limit, offset int) ([]map[string]interface{}, int, error) {
@@ -5315,7 +5392,7 @@ func loadXDREventsFromPostgres(cfg *Config, limit, offset int) ([]map[string]int
 	}
 
 	rows, err := cfg.DBPool.Query(ctx, `
-		SELECT id, event_type, severity, source, src_ip, dst_ip, status, timestamp, created_at
+		SELECT id, event_uid, event_type, severity, source, src_ip, dst_ip, status, timestamp, created_at
 		FROM events
 		WHERE event_type LIKE 'xdr.%'
 		ORDER BY timestamp DESC
@@ -5329,10 +5406,10 @@ func loadXDREventsFromPostgres(cfg *Config, limit, offset int) ([]map[string]int
 	events := make([]map[string]interface{}, 0, limit)
 	for rows.Next() {
 		var id int64
-		var eventType, severity, source, srcIP, dstIP, status string
+		var eventUID, eventType, severity, source, srcIP, dstIP, status string
 		var ts time.Time
 		var createdAt time.Time
-		if err := rows.Scan(&id, &eventType, &severity, &source, &srcIP, &dstIP, &status, &ts, &createdAt); err != nil {
+		if err := rows.Scan(&id, &eventUID, &eventType, &severity, &source, &srcIP, &dstIP, &status, &ts, &createdAt); err != nil {
 			return nil, 0, err
 		}
 		t := createdAt
@@ -5344,6 +5421,7 @@ func loadXDREventsFromPostgres(cfg *Config, limit, offset int) ([]map[string]int
 		}
 		events = append(events, map[string]interface{}{
 			"id":         id,
+			"event_uid":  eventUID,
 			"event_type": eventType,
 			"severity":   severity,
 			"message":    eventType,
