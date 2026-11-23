@@ -55,13 +55,13 @@ func saveSuricataEVEState(path string, state suricataEVEIngestState) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, payload, 0o644)
+	return atomicWriteFile(path, payload, 0o644)
 }
 
-// writeFileAtomic replaces path with payload via a temp file in the same
+// atomicWriteFile replaces path with payload via a temp file in the same
 // directory, fsync and rename, so a crash mid-write can never leave a
 // truncated file behind that a later reader would treat as corrupt state.
-func writeFileAtomic(path string, payload []byte, perm os.FileMode) error {
+func atomicWriteFile(path string, payload []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -150,7 +150,7 @@ func flushSuricataEVEAlertDeadLetter(ctx context.Context, ingest func(context.Co
 		return retried, dropped, failed, nil
 	}
 	rewrite := []byte(strings.Join(kept, "\n") + "\n")
-	if err := writeFileAtomic(path, rewrite, 0o644); err != nil {
+	if err := atomicWriteFile(path, rewrite, 0o644); err != nil {
 		return retried, dropped, failed, fmt.Errorf("rewrite dead-letter file: %w", err)
 	}
 	return retried, dropped, failed, nil
