@@ -8819,15 +8819,99 @@ func cleanupRedisStreams(cfg *Config, cutoff time.Time) {
 	}
 }
 
+const (
+	retentionDeleteBatchSize    = 5000
+	retentionDeleteMaxBatches   = 40
+	retentionDeleteBatchTimeout = 10 * time.Second
+)
+
+// retentionTarget names one table+column pair pruned by the log retention
+// policy. Both names are compile-time constants, never user input.
+type retentionTarget struct {
+	table      string
+	timeColumn string
+}
+
+type retentionDeleteFunc func(ctx context.Context, sql string, args ...any) (int64, error)
+
+type retentionBatchRun struct {
+	target       retentionTarget
+	cutoff       time.Time
+	batchSize    int
+	maxBatches   int
+	batchTimeout time.Duration
+}
+
+func postgresRetentionTargets() []retentionTarget {
+	return []retentionTarget{
+		{table: "events", timeColumn: "timestamp"},
+		{table: "xdr_events_v2", timeColumn: "observed_at"},
+		{table: "threat_events", timeColumn: "observed_at"},
+	}
+}
+
+func postgresDeleteFn(pool *pgxpool.Pool) retentionDeleteFunc {
+	return func(ctx context.Context, sql string, args ...any) (int64, error) {
+		tag, err := pool.Exec(ctx, sql, args...)
+		if err != nil {
+			return 0, err
+		}
+		return tag.RowsAffected(), nil
+	}
+}
+
+// deleteBeforeInBatches prunes rows older than the cutoff in bounded chunks.
+// Every batch runs in its own timeout and its own transaction, so a slow
+// DELETE aborts cleanly instead of one unbounded statement timing out
+// half-way; maxBatches caps the work per run and the next retention tick
+// resumes where this one stopped.
+func deleteBeforeInBatches(ctx context.Context, deleteFn retentionDeleteFunc, run retentionBatchRun) (deleted int64, err error) {
+	if run.batchSize <= 0 {
+		run.batchSize = retentionDeleteBatchSize
+	}
+	if run.maxBatches <= 0 {
+		run.maxBatches = retentionDeleteMaxBatches
+	}
+	if run.batchTimeout <= 0 {
+		run.batchTimeout = retentionDeleteBatchTimeout
+	}
+	statement := fmt.Sprintf(
+		"DELETE FROM %s WHERE ctid IN (SELECT ctid FROM %s WHERE %s < $1 LIMIT %d)",
+		run.target.table, run.target.table, run.target.timeColumn, run.batchSize)
+	for batch := 0; batch < run.maxBatches; batch++ {
+		batchCtx, cancel := context.WithTimeout(ctx, run.batchTimeout)
+		removed, batchErr := deleteFn(batchCtx, statement, run.cutoff)
+		cancel()
+		if batchErr != nil {
+			return deleted, fmt.Errorf("batch %d of %s: %w", batch+1, run.target.table, batchErr)
+		}
+		deleted += removed
+		if removed < int64(run.batchSize) {
+			return deleted, nil
+		}
+	}
+	return deleted, nil
+}
+
 func cleanupPostgresEvents(cfg *Config, cutoff time.Time) {
 	if cfg.DBPool == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	for _, stmt := range postgresRetentionStatements() {
-		if _, err := cfg.DBPool.Exec(ctx, stmt, cutoff); err != nil {
-			log.Printf("PostgreSQL日志清理跳过/失败: stmt=%q err=%v", stmt, err)
+	deleteFn := postgresDeleteFn(cfg.DBPool)
+	for _, target := range postgresRetentionTargets() {
+		deleted, err := deleteBeforeInBatches(context.Background(), deleteFn, retentionBatchRun{
+			target:       target,
+			cutoff:       cutoff,
+			batchSize:    retentionDeleteBatchSize,
+			maxBatches:   retentionDeleteMaxBatches,
+			batchTimeout: retentionDeleteBatchTimeout,
+		})
+		if err != nil {
+			log.Printf("PostgreSQL日志清理跳过/失败: table=%s err=%v", target.table, err)
+			continue
+		}
+		if deleted > 0 {
+			log.Printf("PostgreSQL日志清理: table=%s deleted=%d cutoff=%s", target.table, deleted, cutoff.Format(time.RFC3339))
 		}
 	}
 }
@@ -8846,24 +8930,28 @@ func cleanupTrafficSessions(cfg *Config) {
 	}
 	days := trafficSessionRetentionDays()
 	cutoff := time.Now().AddDate(0, 0, -days)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	result, err := cfg.DBPool.Exec(ctx, `DELETE FROM traffic_sessions WHERE observed_at < $1`, cutoff)
+	deleted, err := deleteBeforeInBatches(context.Background(), postgresDeleteFn(cfg.DBPool), retentionBatchRun{
+		target:       retentionTarget{table: "traffic_sessions", timeColumn: "observed_at"},
+		cutoff:       cutoff,
+		batchSize:    retentionDeleteBatchSize,
+		maxBatches:   retentionDeleteMaxBatches,
+		batchTimeout: retentionDeleteBatchTimeout,
+	})
 	if err != nil {
 		log.Printf("traffic session retention failed: days=%d err=%v", days, err)
 		return
 	}
-	if removed := result.RowsAffected(); removed > 0 {
-		log.Printf("traffic session retention: removed=%d days=%d cutoff=%s", removed, days, cutoff.Format(time.RFC3339))
+	if deleted > 0 {
+		log.Printf("traffic session retention: removed=%d days=%d cutoff=%s", deleted, days, cutoff.Format(time.RFC3339))
 	}
 }
 
 func postgresRetentionStatements() []string {
-	return []string{
-		"DELETE FROM events WHERE timestamp < $1",
-		"DELETE FROM xdr_events_v2 WHERE observed_at < $1",
-		"DELETE FROM threat_events WHERE observed_at < $1",
+	statements := make([]string, 0, len(postgresRetentionTargets()))
+	for _, target := range postgresRetentionTargets() {
+		statements = append(statements, fmt.Sprintf("DELETE FROM %s WHERE %s < $1", target.table, target.timeColumn))
 	}
+	return statements
 }
 
 func diskUsagePercent(path string) float64 {
