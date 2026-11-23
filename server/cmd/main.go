@@ -297,6 +297,19 @@ func toBool(s string) bool {
 	return err == nil && v
 }
 
+// newHTTPServer builds the API server with slow-header protection and an idle
+// timeout on top of the existing read/write budgets.
+func newHTTPServer(port int, handler http.Handler, middleware *auth.Middleware) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           SecurityHeaders(EnforceRoutePolicy(handler, middleware)),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 	if os.Getenv("LYFLOW_INCIDENT_PROCESS_MODE") != "" {
@@ -580,12 +593,7 @@ func main() {
 	// indefinitely.
 	warmTrafficSessionQuery(cfg)
 
-	srv := &http.Server{
-		Addr:         fmt.Sprintf(":%d", cfg.ServerPort),
-		Handler:      SecurityHeaders(EnforceRoutePolicy(mux, authMiddleware)),
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
-	}
+	srv := newHTTPServer(cfg.ServerPort, mux, authMiddleware)
 
 	shutdownDone := make(chan error, 1)
 	go func() {
