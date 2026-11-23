@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,7 +17,10 @@ import (
 	"time"
 )
 
-const defaultSuricataEVEPath = "/app/.sisyphus/runtime/engine-outputs/suricata-profile/eve.json"
+const (
+	defaultSuricataEVEPath       = "/app/.sisyphus/runtime/engine-outputs/suricata-profile/eve.json"
+	defaultSuricataEVEDeadLetter = "/app/.sisyphus/runtime/suricata-eve-ingest.dead"
+)
 
 type suricataEVEIngestState struct {
 	Path   string `json:"path"`
@@ -92,6 +96,66 @@ func writeFileAtomic(path string, payload []byte, perm os.FileMode) error {
 	return nil
 }
 
+// errSuricataEVELineInvalid marks EVE lines that can never be ingested, so
+// retrying them is pointless and they are dropped loudly instead of queued.
+var errSuricataEVELineInvalid = errors.New("invalid suricata eve line")
+
+// deadLetterSuricataAlertLine durably appends one raw alert line to the
+// dead-letter file, so a failing database can never silently drop the alert.
+func deadLetterSuricataAlertLine(path, line string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	_, err = file.WriteString(line + "\n")
+	return err
+}
+
+// flushSuricataEVEAlertDeadLetter retries every dead-lettered alert line
+// through ingest. Lines that succeed, or can never succeed, are removed; the
+// still-failing lines are atomically rewritten back to the file.
+func flushSuricataEVEAlertDeadLetter(ctx context.Context, ingest func(context.Context, string) error, path string) (retried, dropped, failed int, err error) {
+	payload, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, 0, 0, nil
+		}
+		return 0, 0, 0, err
+	}
+	kept := make([]string, 0)
+	for _, line := range strings.Split(string(payload), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			continue
+		}
+		if err := ingest(ctx, line); err == nil {
+			retried++
+			continue
+		} else if errors.Is(err, errSuricataEVELineInvalid) {
+			dropped++
+			log.Printf("[suricata-eve] dead-letter line permanently invalid, dropped: %v", err)
+			continue
+		}
+		failed++
+		kept = append(kept, line)
+	}
+	if len(kept) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return retried, dropped, failed, err
+		}
+		return retried, dropped, failed, nil
+	}
+	rewrite := []byte(strings.Join(kept, "\n") + "\n")
+	if err := writeFileAtomic(path, rewrite, 0o644); err != nil {
+		return retried, dropped, failed, fmt.Errorf("rewrite dead-letter file: %w", err)
+	}
+	return retried, dropped, failed, nil
+}
+
 // startSuricataEVEIngest tails the sensor's eve.json and materializes alert
 // records into threat_events. Without this, Suricata alerts only exist in the
 // raw EVE file and never reach the UI, so log rotation would make them
@@ -115,7 +179,11 @@ func startSuricataEVEIngest(ctx context.Context, cfg *Config) {
 	}
 	go func() {
 		statePath := strings.TrimSpace(getEnv("SURICATA_EVE_STATE_PATH", "/app/.sisyphus/runtime/suricata-eve-ingest.state"))
+		deadLetterPath := strings.TrimSpace(getEnv("SURICATA_EVE_DEAD_LETTER_PATH", defaultSuricataEVEDeadLetter))
 		state, stateOK := loadSuricataEVEState(statePath)
+		ingestAlert := func(ctx context.Context, line string) error {
+			return ingestSuricataEVELine(ctx, cfg, line, trustedCIDRs)
+		}
 		var offset int64
 		var lastInode uint64
 		var pending string
@@ -127,6 +195,14 @@ func startSuricataEVEIngest(ctx context.Context, cfg *Config) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+			}
+			if deadLetterPath != "" {
+				retried, dropped, failed, err := flushSuricataEVEAlertDeadLetter(ctx, ingestAlert, deadLetterPath)
+				if err != nil {
+					log.Printf("[suricata-eve] dead-letter flush failed: %v", err)
+				} else if retried > 0 || dropped > 0 || failed > 0 {
+					log.Printf("[suricata-eve] dead-letter flush: retried=%d dropped=%d still_failed=%d", retried, dropped, failed)
+				}
 			}
 			info, err := os.Stat(path)
 			if err != nil {
@@ -216,10 +292,23 @@ func startSuricataEVEIngest(ctx context.Context, cfg *Config) {
 				}
 			}
 			for _, line := range alertLines {
-				if err := ingestSuricataEVELine(ctx, cfg, line, trustedCIDRs); err != nil {
-					// Keep the pipeline alive on malformed lines / transient DB
-					// errors. The line is dropped rather than blocking rotation.
-					log.Printf("[suricata-eve] ingest skipped: %v", err)
+				ingestErr := ingestSuricataEVELine(ctx, cfg, line, trustedCIDRs)
+				if ingestErr == nil {
+					continue
+				}
+				if errors.Is(ingestErr, errSuricataEVELineInvalid) {
+					// Undecodable garbage can never succeed on retry.
+					log.Printf("[suricata-eve] ingest skipped malformed line: %v", ingestErr)
+					continue
+				}
+				if deadLetterPath == "" {
+					log.Printf("[suricata-eve] ALERT LOST: ingest failed and dead-lettering is disabled: %v", ingestErr)
+					continue
+				}
+				if appendErr := deadLetterSuricataAlertLine(deadLetterPath, line); appendErr != nil {
+					log.Printf("[suricata-eve] ALERT AT RISK: ingest failed (%v) and dead-letter append failed (%v)", ingestErr, appendErr)
+				} else {
+					log.Printf("[suricata-eve] alert ingest failed, queued for retry: %v", ingestErr)
 				}
 			}
 			for _, line := range sessionLines {
@@ -318,7 +407,7 @@ func suricataEVEIsSpace(b byte) bool {
 func ingestSuricataEVELine(ctx context.Context, cfg *Config, line string, trustedCIDRs []*net.IPNet) error {
 	var event map[string]interface{}
 	if err := json.Unmarshal([]byte(line), &event); err != nil {
-		return fmt.Errorf("decode eve line: %w", err)
+		return fmt.Errorf("%w: decode eve line: %v", errSuricataEVELineInvalid, err)
 	}
 	if !strings.EqualFold(asString(event["event_type"]), "alert") {
 		return nil
