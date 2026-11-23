@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -45,12 +46,50 @@ func loadSuricataEVEState(path string) (suricataEVEIngestState, bool) {
 	return state, true
 }
 
-func saveSuricataEVEState(path string, state suricataEVEIngestState) {
+func saveSuricataEVEState(path string, state suricataEVEIngestState) error {
 	payload, err := json.Marshal(state)
 	if err != nil {
-		return
+		return err
 	}
-	_ = os.WriteFile(path, payload, 0o644)
+	return writeFileAtomic(path, payload, 0o644)
+}
+
+// writeFileAtomic replaces path with payload via a temp file in the same
+// directory, fsync and rename, so a crash mid-write can never leave a
+// truncated file behind that a later reader would treat as corrupt state.
+func writeFileAtomic(path string, payload []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(payload); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	// Directory fsync is best-effort: some filesystems reject it, and the
+	// rename-based atomicity holds without it.
+	if dirFile, err := os.Open(dir); err == nil {
+		_ = dirFile.Sync()
+		_ = dirFile.Close()
+	}
+	return nil
 }
 
 // startSuricataEVEIngest tails the sensor's eve.json and materializes alert
@@ -111,7 +150,9 @@ func startSuricataEVEIngest(ctx context.Context, cfg *Config) {
 				offset = resume
 				lastInode = inode
 				first = false
-				saveSuricataEVEState(statePath, suricataEVEIngestState{Path: path, Inode: inode, Offset: offset})
+				if err := saveSuricataEVEState(statePath, suricataEVEIngestState{Path: path, Inode: inode, Offset: offset}); err != nil {
+					log.Printf("[suricata-eve] save state failed: %v", err)
+				}
 				log.Printf("[suricata-eve] start path=%s inode=%d size=%d state_ok=%v state_inode=%d state_offset=%d resume=%d",
 					path, inode, info.Size(), stateOK, state.Inode, state.Offset, offset)
 				continue
@@ -187,7 +228,9 @@ func startSuricataEVEIngest(ctx context.Context, cfg *Config) {
 				}
 			}
 			offset += int64(len(chunk))
-			saveSuricataEVEState(statePath, suricataEVEIngestState{Path: path, Inode: inode, Offset: offset})
+			if err := saveSuricataEVEState(statePath, suricataEVEIngestState{Path: path, Inode: inode, Offset: offset}); err != nil {
+				log.Printf("[suricata-eve] save state failed: %v", err)
+			}
 		}
 	}()
 }
