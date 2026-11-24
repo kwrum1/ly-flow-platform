@@ -43,10 +43,32 @@ jobs:
       # built image the sensor runs. The runner is registered as
       # `ubuntu-latest:host`, so this job executes on the host and sees the
       # host's docker daemon directly.
+      - name: Suricata test image
+        run: |
+          set -euo pipefail
+          if docker image inspect ly-flow/suricata-profile:v67 >/dev/null 2>&1; then
+            echo "image present"
+            exit 0
+          fi
+          ctx=$(mktemp -d)
+          mkdir -p "$ctx/rules/suricata"
+          cp rules/suricata/et-open.rules "$ctx/rules/suricata/"
+          cp rules/suricata/suricata-profile.yaml "$ctx/rules/suricata/"
+          cat > "$ctx/Dockerfile" <<'DOCKERFILE'
+          ARG BASE_IMAGE
+          FROM ${BASE_IMAGE}
+          USER root
+          COPY rules/suricata/suricata-profile.yaml /etc/suricata/lyflow-suricata-profile.yaml
+          COPY rules/suricata/et-open.rules /var/lib/suricata/rules/lyflow-suricata.rules
+          ENTRYPOINT ["suricata"]
+          DOCKERFILE
+          docker build --build-arg BASE_IMAGE="${SURICATA_BASE_IMAGE}" \
+            -t ly-flow/suricata-profile:v67 -f "$ctx/Dockerfile" "$ctx"
       - name: Suricata direction and asset scope replay
         env:
           LYFLOW_SURICATA_REPLAY: "1"
           SURICATA_IMAGE: ly-flow/suricata-profile:v67
+          SURICATA_BASE_IMAGE: docker.io/jasonish/suricata@sha256:73cf099d6299f75dda2d9d6edcfb8238b7a7322566d6189a69d46442a366b7fa
         run: |
           set -euo pipefail
           docker image inspect "$SURICATA_IMAGE" >/dev/null
