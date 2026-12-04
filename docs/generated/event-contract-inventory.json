@@ -4284,6 +4284,8 @@
         "Unwrap",
         "Write",
         "WriteHeader",
+        "appendHTTPMetrics",
+        "appendMetricHeader",
         "collectDependencyHealth",
         "collectQueueHealth",
         "healthzHandler",
@@ -4298,9 +4300,7 @@
         "readyzHandler",
         "record",
         "streamIDMillis",
-        "stringValue",
-        "writeHTTPMetrics",
-        "writeMetricHeader"
+        "stringValue"
       ],
       "roles": [
         "consumer"
@@ -7370,64 +7370,6 @@
       ]
     },
     {
-      "id": "producer:server/cmd/observability.go",
-      "kind": "producer",
-      "path": "server/cmd/observability.go",
-      "symbols": [
-        "Flush",
-        "Hijack",
-        "Status",
-        "Unwrap",
-        "Write",
-        "WriteHeader",
-        "collectDependencyHealth",
-        "collectQueueHealth",
-        "healthzHandler",
-        "looksLikeOpaqueID",
-        "metricRoute",
-        "metricsAuthorized",
-        "metricsHandler",
-        "metricsMiddleware",
-        "numberValue",
-        "promLabel",
-        "readSecurityEngineHealth",
-        "readyzHandler",
-        "record",
-        "streamIDMillis",
-        "stringValue",
-        "writeHTTPMetrics",
-        "writeMetricHeader"
-      ],
-      "roles": [
-        "producer"
-      ],
-      "streams": [
-        "alerts:dpi",
-        "alerts:log_audit",
-        "alerts:rasp",
-        "alerts:runtime",
-        "alerts:xdr",
-        "component_alerts:v2",
-        "events:xdr",
-        "flows:raw",
-        "telemetry:log_audit",
-        "telemetry:rasp",
-        "telemetry:runtime",
-        "telemetry:traffic"
-      ],
-      "schemas": [
-        "lyflow.security_event.v1"
-      ],
-      "owner": "server",
-      "phases": [
-        "reader_first",
-        "dual_write",
-        "reconcile",
-        "read_switch",
-        "observe"
-      ]
-    },
-    {
       "id": "producer:server/cmd/security_event_handler.go",
       "kind": "producer",
       "path": "server/cmd/security_event_handler.go",
@@ -9207,6 +9149,8 @@
         "Unwrap",
         "Write",
         "WriteHeader",
+        "appendHTTPMetrics",
+        "appendMetricHeader",
         "collectDependencyHealth",
         "collectQueueHealth",
         "healthzHandler",
@@ -9221,9 +9165,7 @@
         "readyzHandler",
         "record",
         "streamIDMillis",
-        "stringValue",
-        "writeHTTPMetrics",
-        "writeMetricHeader"
+        "stringValue"
       ],
       "roles": [
         "stream"
