@@ -1187,6 +1187,43 @@ func startRuleSyncScheduler(cfg *Config) {
 	}
 }
 
+// runRuleCanary is the post-activation observation window. It deliberately
+// uses the live security-engine health endpoint (not a stale stream snapshot)
+// and returns an error so the lifecycle activation path restores the previous
+// manifest and runtime state.
+func runRuleCanary(ctx context.Context, cfg *Config) error {
+	seconds := toInt(getEnv("LYFLOW_RULE_CANARY_SECONDS", "10"))
+	if seconds <= 0 {
+		return nil
+	}
+	pause := time.Duration(seconds) * time.Second
+	select {
+	case <-time.After(pause):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	health, err := readSecurityEngineHealth(checkCtx, cfg)
+	if err != nil {
+		return fmt.Errorf("rule canary health check: %w", err)
+	}
+	if canaryHealthFailed(health) {
+		return fmt.Errorf("rule canary detected degraded security engine: status=%s reason=%s",
+			stringValue(health["status"]), stringValue(health["reason"]))
+	}
+	return nil
+}
+
+func canaryHealthFailed(health map[string]interface{}) bool {
+	if health == nil {
+		return false
+	}
+	fresh, _ := health["fresh"].(bool)
+	status := stringValue(health["status"])
+	return fresh && status != "" && status != "healthy"
+}
+
 func ruleSyncLocation() *time.Location {
 	name := strings.TrimSpace(getEnv("LYFLOW_RULE_SYNC_TIMEZONE", "Asia/Shanghai"))
 	if name == "" {
@@ -1761,6 +1798,13 @@ func syncRulePlatformSource(ctx context.Context, cfg *Config, req map[string]int
 	// snapshot would otherwise sit unused. Every activation is recorded in the
 	// lifecycle audit, and a bad source can be rolled back from the bundle list.
 	manifest, err := cfg.RuleLifecycle.ActivateWithManifestCommit(ctx, actor, lifecycleRevision, func(candidate rulelifecycle.ActiveManifest) error {
+		// Post-activation canary: the lifecycle already restores the previous
+		// manifest on reload/health failure. Observe the live engine for a short
+		// window before marking the source synced, so a degraded engine is
+		// rolled back by the same activation path.
+		if err := runRuleCanary(ctx, cfg); err != nil {
+			return err
+		}
 		if cfg.RuleVersionStatus != nil {
 			return cfg.RuleVersionStatus.MarkSynced(ctx, sourceID, version, contentDigest)
 		}

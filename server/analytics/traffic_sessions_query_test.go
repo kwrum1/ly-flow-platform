@@ -71,7 +71,7 @@ func TestQueryTrafficSessionsBuildsFilteredPagedQuery(t *testing.T) {
 		"ORDER BY observed_at DESC",
 		"LIMIT 25",
 		"OFFSET 50",
-		"SETTINGS max_execution_time=8",
+		"SETTINGS max_execution_time=6",
 		"max_rows_to_read=200000000",
 	} {
 		if !strings.Contains(selectSQL, fragment) {

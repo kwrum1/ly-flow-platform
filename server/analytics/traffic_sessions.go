@@ -300,7 +300,7 @@ const queryTrafficSessionColumns = "session_uid, observed_at, agent_id, sensor, 
 // client timeout is 10s by default, so the server-side cap is slightly lower;
 // memory and rows are bounded to keep one bad filter from taking ClickHouse
 // down for every other query.
-const trafficSessionQuerySettings = " SETTINGS max_execution_time=8, max_memory_usage=1000000000, max_rows_to_read=200000000"
+const trafficSessionQuerySettings = " SETTINGS max_execution_time=6, max_memory_usage=1000000000, max_rows_to_read=200000000"
 
 // QueryTrafficSessions reads sessions from ClickHouse with server-side filtering
 // and pagination.
