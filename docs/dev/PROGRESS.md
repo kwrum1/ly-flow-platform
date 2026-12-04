@@ -5,6 +5,34 @@
 
 ## 2026-12-04
 
+### P0 可观测性闭环：/healthz、/readyz、/metrics（DONE）
+
+- 新增公开探针：
+  - `/healthz`：纯 liveness，不访问依赖；
+  - `/readyz`：PostgreSQL/Redis/ClickHouse、实时摄取流 pending/lag；
+  - `/metrics`：Prometheus 文本，`LYFLOW_METRICS_TOKEN` 可选保护。
+- `/api/v1/health` 增加 `dependencies`、`queues`、`capture`、`version`、
+  `security_engine`；依赖或实时流异常时返回 `status=degraded`，但保持
+  200，避免 Docker healthcheck 级联重启。
+- 安全引擎健康优先请求其实时 `/health`，失败才回退 `control:health`；
+  旧快照不再把 readiness 卡成 503。
+- readiness 只对实时摄取流（telemetry/alerts/component_alerts）做 lag
+  门禁；`events:xdr`/`alerts:xdr` 为历史追加流，仍上报但不阻塞。
+- 前端 nginx 增加 `/healthz`、`/readyz`、`/metrics` 反向代理，避免 SPA
+  fallback 返回 index.html。
+- 测试：`go test ./server/cmd ./server/analytics ./pkg/... -count=1` 通过；
+  新增 liveness/readiness/token/metrics/route/ClickHouse ping/实时引擎健康
+  用例。
+- 真机（`.125`，server `main-d361d0e`，frontend `main-d361d0e`）：
+  - `/healthz` 200 `{"status":"ok"}`；
+  - `/readyz` 200 `ready=true`，dependencies 全 ok；
+  - `/metrics` 200，含 `lyflow_dependency_up`、
+    `lyflow_redis_stream_group_lag_seconds`、
+    `lyflow_security_engine_restart_count=0`、
+    `lyflow_security_engine_fresh=1`；
+  - `/api/v1/health` `status=healthy`，capture=disabled，queues=10。
+- 回滚：`.env.bak.main-d361d0e`，上一 server/frontend 镜像可用。
+
 ### 生产闭环：规则更新、采集状态与安全引擎预算（DONE）
 
 - 规则调度：从“进程启动 2 分钟后 + 每 24h”改为锚定
