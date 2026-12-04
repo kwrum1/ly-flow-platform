@@ -125,8 +125,9 @@
 | R9 | 统一检索下推 SQL + keyset | DONE | `threat_events` 5504 条，翻页无重叠 |
 | R10 | ClickHouse 查询预算 + 时间投影 | DONE | 1.3–1.6s；EXPLAIN 使用 sessions_by_time |
 | R11 | 默认管理员口令 fail-closed | DONE | 空值报错，安装器生成随机密码 |
-| R12 | 会话 fallback 请求超时 | DONE | 8s context，CH 6s，冷请求 1.32s |
+| R12 | 会话 fallback 请求超时 | DONE | 8s context，CH 6s，冷请求 1.14–1.32s |
 | R13 | 规则激活 canary/自动回滚 | DONE | PT 同步 15.7s（含 10s canary），engine 健康 |
+| R14 | ClickHouse COUNT/SELECT 并发 | DONE | PR #42，冷请求 p99 < 2s |
 
 详见 `PROGRESS.md` 2026-12-04 和两份设计文档。后续 P0/P1（`/metrics`、
 health/readiness、查询下推）仍按设计文档推进。
