@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -29,6 +30,7 @@ type unifiedSearchRequest struct {
 
 type unifiedSearchFilter struct {
 	Module   string
+	Category string
 	Severity string
 	Status   string
 	Query    string
@@ -38,7 +40,7 @@ type unifiedSearchFilter struct {
 	Offset   int
 
 	CursorTime time.Time
-	CursorID   int64
+	CursorID   string
 	HasCursor  bool
 }
 
@@ -69,6 +71,12 @@ func buildUnifiedSearchFilter(req unifiedSearchRequest, now time.Time) (unifiedS
 	if filter.Offset < 0 {
 		filter.Offset = 0
 	}
+	if filter.Module != "" && filter.Module != "xdr" {
+		filter.Category = normalizeComponentCategory(filter.Module)
+		if filter.Category == "" {
+			return filter, fmt.Errorf("unsupported module %q", filter.Module)
+		}
+	}
 	filter.End = now.UTC()
 	if strings.TrimSpace(req.EndTime) != "" {
 		parsed, err := parseUnifiedSearchTime(req.EndTime)
@@ -96,7 +104,6 @@ func buildUnifiedSearchFilter(req unifiedSearchRequest, now time.Time) (unifiedS
 		filter.CursorTime = cursorTime
 		filter.CursorID = cursorID
 		filter.HasCursor = true
-		// Keyset pagination supersedes offset.
 		filter.Offset = 0
 	}
 	return filter, nil
@@ -112,68 +119,67 @@ func parseUnifiedSearchTime(raw string) (time.Time, error) {
 	return time.Time{}, errors.New("must be RFC3339")
 }
 
-func encodeUnifiedEventCursor(when time.Time, id int64) string {
-	payload := when.UTC().Format(time.RFC3339Nano) + "|" + strconv.FormatInt(id, 10)
+func encodeUnifiedEventCursor(when time.Time, id string) string {
+	payload := when.UTC().Format(time.RFC3339Nano) + "|" + id
 	return base64.RawURLEncoding.EncodeToString([]byte(payload))
 }
 
-func decodeUnifiedEventCursor(cursor string) (time.Time, int64, error) {
+func decodeUnifiedEventCursor(cursor string) (time.Time, string, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
-		return time.Time{}, 0, err
+		return time.Time{}, "", err
 	}
-	parts := strings.Split(string(raw), "|")
-	if len(parts) != 2 {
-		return time.Time{}, 0, errors.New("cursor must contain timestamp and id")
+	parts := strings.SplitN(string(raw), "|", 2)
+	if len(parts) != 2 || parts[1] == "" {
+		return time.Time{}, "", errors.New("cursor must contain timestamp and id")
 	}
 	when, err := time.Parse(time.RFC3339Nano, parts[0])
 	if err != nil {
-		return time.Time{}, 0, err
+		return time.Time{}, "", err
 	}
-	id, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || id <= 0 {
-		return time.Time{}, 0, errors.New("cursor id must be positive")
-	}
-	return when.UTC(), id, nil
+	return when.UTC(), parts[1], nil
 }
 
-// buildUnifiedSearchSQL keeps the filter and pagination in SQL. The previous
-// handler fetched offset+limit+200 rows and filtered them in Go, so any real
-// historical match outside that window disappeared.
+// buildUnifiedSearchSQL keeps filtering and pagination in PostgreSQL. The
+// previous handler fetched a fixed window and filtered in Go, so real history
+// outside that window disappeared. threat_events is the durable unified store;
+// the legacy events table is empty on component-alert-only installations.
 func buildUnifiedSearchSQL(filter unifiedSearchFilter) (string, string, []interface{}, []interface{}) {
-	where := []string{
-		"event_type LIKE 'xdr.%'",
-		"timestamp >= $1",
-		"timestamp < $2",
-	}
+	where := []string{"observed_at >= $1", "observed_at < $2"}
 	args := []interface{}{filter.Start, filter.End}
 	next := 3
+	if filter.Category != "" {
+		where = append(where, fmt.Sprintf("category = $%d", next))
+		args = append(args, filter.Category)
+		next++
+	}
 	if filter.Severity != "" {
 		where = append(where, fmt.Sprintf("lower(COALESCE(severity, '')) = lower($%d)", next))
 		args = append(args, filter.Severity)
 		next++
 	}
 	if filter.Status != "" {
-		where = append(where, fmt.Sprintf("lower(COALESCE(status, 'new')) = lower($%d)", next))
+		where = append(where, fmt.Sprintf("lower(COALESCE(triage_status, 'new')) = lower($%d)", next))
 		args = append(args, filter.Status)
 		next++
 	}
 	if filter.Query != "" {
-		where = append(where, fmt.Sprintf("(lower(event_type) LIKE '%%' || lower($%d) || '%%' OR lower(COALESCE(source, '')) LIKE '%%' || lower($%d) || '%%')", next, next))
+		where = append(where, fmt.Sprintf("(message ILIKE '%%' || $%d || '%%' OR event_type ILIKE '%%' || $%d || '%%' OR raw_event::text ILIKE '%%' || $%d || '%%')", next, next, next))
 		args = append(args, filter.Query)
 		next++
 	}
 	if filter.HasCursor {
-		where = append(where, fmt.Sprintf("(timestamp, id) < ($%d, $%d)", next, next+1))
+		where = append(where, fmt.Sprintf("(observed_at, event_uid) < ($%d, $%d)", next, next+1))
 		args = append(args, filter.CursorTime, filter.CursorID)
 		next += 2
 	}
 	whereSQL := strings.Join(where, " AND ")
-	countSQL := "SELECT COUNT(*) FROM events WHERE " + whereSQL
+	countSQL := "SELECT COUNT(*) FROM threat_events WHERE " + whereSQL
 	countArgs := append([]interface{}(nil), args...)
-	rowsSQL := "SELECT id, event_uid, event_type, COALESCE(severity, ''), COALESCE(source, ''), " +
-		"COALESCE(src_ip::text, ''), COALESCE(dst_ip::text, ''), COALESCE(status, 'new'), timestamp, created_at " +
-		"FROM events WHERE " + whereSQL + " ORDER BY timestamp DESC, id DESC LIMIT $" + strconv.Itoa(next)
+	rowsSQL := "SELECT event_uid, category, COALESCE(source_engine, ''), COALESCE(agent_id, ''), " +
+		"COALESCE(src_ip, ''), COALESCE(dst_ip, ''), COALESCE(severity, ''), COALESCE(event_type, ''), " +
+		"COALESCE(message, ''), COALESCE(triage_status, 'new'), observed_at, raw_event::text " +
+		"FROM threat_events WHERE " + whereSQL + " ORDER BY observed_at DESC, event_uid DESC LIMIT $" + strconv.Itoa(next)
 	rowsArgs := append(args, filter.Limit+1)
 	if !filter.HasCursor && filter.Offset > 0 {
 		rowsSQL += " OFFSET $" + strconv.Itoa(next+1)
@@ -184,11 +190,6 @@ func buildUnifiedSearchSQL(filter unifiedSearchFilter) (string, string, []interf
 
 func searchUnifiedEvents(ctx context.Context, cfg *Config, filter unifiedSearchFilter) (unifiedSearchPage, error) {
 	page := unifiedSearchPage{Limit: filter.Limit, Offset: filter.Offset}
-	if filter.Module != "" && filter.Module != "xdr" {
-		// The current unified event store only indexes XDR events. Do not make
-		// a non-XDR module look like a successful empty historical query.
-		return page, nil
-	}
 	if cfg == nil || cfg.DBPool == nil {
 		return page, errors.New("postgres unavailable")
 	}
@@ -203,40 +204,39 @@ func searchUnifiedEvents(ctx context.Context, cfg *Config, filter unifiedSearchF
 	defer rows.Close()
 
 	items := make([]map[string]interface{}, 0, filter.Limit)
-	var lastTime time.Time
-	var lastID int64
 	for rows.Next() {
-		var id int64
-		var eventUID, eventType, severity, source, srcIP, dstIP, status string
-		var ts time.Time
-		var createdAt time.Time
-		if err := rows.Scan(&id, &eventUID, &eventType, &severity, &source, &srcIP, &dstIP, &status, &ts, &createdAt); err != nil {
+		var eventUID, category, sourceEngine, agentID, srcIP, dstIP, severity, eventType, message, triageStatus, raw string
+		var observedAt time.Time
+		if err := rows.Scan(&eventUID, &category, &sourceEngine, &agentID, &srcIP, &dstIP, &severity, &eventType, &message, &triageStatus, &observedAt, &raw); err != nil {
 			return page, err
 		}
-		when := createdAt
-		if when.IsZero() {
-			when = ts
+		threat := map[string]interface{}{}
+		if raw != "" {
+			_ = json.Unmarshal([]byte(raw), &threat)
 		}
-		event := map[string]interface{}{
-			"id":         id,
-			"event_uid":  eventUID,
-			"event_type": eventType,
-			"severity":   severity,
-			"message":    eventType,
-			"src_ip":     srcIP,
-			"dst_ip":     dstIP,
-			"rule_name":  eventType,
-			"status":     status,
-			"source":     source,
-			"timestamp":  ts.Format(time.RFC3339),
-			"created_at": when.Format(time.RFC3339),
-		}
-		unified := mapUnifiedEventFromXDR(event)
-		// Keep the event time distinct from the row insertion time; the keyset
-		// cursor is ordered by the event timestamp column.
-		unified["timestamp"] = ts.Format(time.RFC3339)
-		items = append(items, unified)
-		lastTime, lastID = ts, id
+		// Overlay the indexed columns so a malformed/old raw_event cannot hide
+		// the current row identity, time or triage state.
+		threat["id"] = eventUID
+		threat["event_uid"] = eventUID
+		threat["category"] = category
+		threat["source_engine"] = sourceEngine
+		threat["agent_id"] = agentID
+		threat["src_ip"] = srcIP
+		threat["dst_ip"] = dstIP
+		threat["severity"] = severity
+		threat["event_type"] = eventType
+		threat["message"] = message
+		threat["triage_status"] = triageStatus
+		threat["timestamp"] = observedAt.UTC().Format(time.RFC3339)
+		threat["first_seen"] = observedAt.UTC().Format(time.RFC3339)
+		threat["last_seen"] = observedAt.UTC().Format(time.RFC3339)
+		threat["occurrence_count"] = 1
+		item := unifiedEventFromThreat(threat, category)
+		item["id"] = eventUID
+		item["module"] = category
+		item["status"] = triageStatus
+		item["timestamp"] = observedAt.UTC().Format(time.RFC3339)
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return page, err
@@ -246,21 +246,11 @@ func searchUnifiedEvents(ctx context.Context, cfg *Config, filter unifiedSearchF
 		items = items[:filter.Limit]
 	}
 	page.Items = items
-	if page.HasMore && !lastTime.IsZero() {
-		// The cursor is the last returned row, not the extra probe row.
-		lastIndex := len(items) - 1
-		if lastIndex >= 0 {
-			last := items[lastIndex]
-			lastID = int64(xdrPickNumber(last, "id", 0))
-			lastTime = parseXDRTime(xdrPickString(last, "created_at", "timestamp"))
-			page.NextCursor = encodeUnifiedEventCursor(lastTime, lastID)
-		}
-	} else if len(items) > 0 {
-		lastIndex := len(items) - 1
-		last := items[lastIndex]
-		lastID = int64(xdrPickNumber(last, "id", 0))
-		lastTime = parseXDRTime(xdrPickString(last, "created_at", "timestamp"))
-		if !lastTime.IsZero() {
+	if len(items) > 0 {
+		last := items[len(items)-1]
+		lastID := xdrPickString(last, "id", "event_uid")
+		lastTime := parseXDRTime(xdrPickString(last, "timestamp"))
+		if lastID != "" && !lastTime.IsZero() {
 			page.NextCursor = encodeUnifiedEventCursor(lastTime, lastID)
 		}
 	}
