@@ -73,3 +73,13 @@ jobs:
             curl -sS -X POST -H "Authorization: token ${TOKEN}" \
               -F "attachment=@release/${name}" "${api}/releases/${id}/assets?name=${name}" | jq -r '.name // .message'
           done
+
+          # Keep exactly one release: the one produced/updated by this run.
+          # Git tags are retained separately; only the release page is pruned.
+          curl -sS -H "Authorization: token ${TOKEN}" "${api}/releases?limit=100" |
+            jq -r --argjson keep "${id}" '.[] | select(.id != $keep) | .id' |
+          while read -r old_id; do
+            [ -n "${old_id}" ] || continue
+            curl -sS -X DELETE -H "Authorization: token ${TOKEN}" "${api}/releases/${old_id}" >/dev/null
+            echo "removed old release ${old_id}"
+          done
