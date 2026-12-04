@@ -42,11 +42,11 @@ func TestHTTPClickHouseTrafficSessions_ensures_schema_and_inserts_full_record(t 
 		t.Fatalf("insert session: %v", err)
 	}
 	// One CREATE, one ALTER per column added to a pre-existing deployment, one
-	// MODIFY TTL, then the INSERT.
+	// projection mode, one projection, one MODIFY TTL, then the INSERT.
 	wantAlters := len(trafficSessionColumns)
-	wantQueries := wantAlters + 3
+	wantQueries := wantAlters + 5
 	if len(queries) != wantQueries {
-		t.Fatalf("query count=%d, want %d (1 create + %d alters + 1 ttl + 1 insert)", len(queries), wantQueries, wantAlters)
+		t.Fatalf("query count=%d, want %d (1 create + %d alters + setting + projection + ttl + insert)", len(queries), wantQueries, wantAlters)
 	}
 	if !strings.Contains(queries[0], "ReplacingMergeTree(version)") {
 		t.Fatalf("first query is not the table DDL: %s", queries[0])
@@ -56,8 +56,14 @@ func TestHTTPClickHouseTrafficSessions_ensures_schema_and_inserts_full_record(t 
 			t.Fatalf("query %d is not an idempotent ALTER: %s", index, queries[index])
 		}
 	}
-	if !strings.Contains(queries[wantAlters+1], "MODIFY TTL") {
-		t.Fatalf("retention was not applied to the existing table: %s", queries[wantAlters+1])
+	if !strings.Contains(queries[wantAlters+1], "deduplicate_merge_projection_mode='rebuild'") {
+		t.Fatalf("projection mode was not applied: %s", queries[wantAlters+1])
+	}
+	if !strings.Contains(queries[wantAlters+2], "ADD PROJECTION IF NOT EXISTS sessions_by_time") {
+		t.Fatalf("time projection was not applied: %s", queries[wantAlters+2])
+	}
+	if !strings.Contains(queries[wantAlters+3], "MODIFY TTL") {
+		t.Fatalf("retention was not applied to the existing table: %s", queries[wantAlters+3])
 	}
 	insert := queries[len(queries)-1]
 	for _, fragment := range []string{
@@ -110,6 +116,13 @@ func TestTrafficSessionTableDDL_preserves_full_session_and_trace_dimensions(t *t
 	if !strings.Contains(TrafficSessionTableDDL, "INTERVAL 30 DAY") {
 		t.Fatalf("unexpected retention expression in DDL:\n%s", TrafficSessionTableDDL)
 	}
+	if !strings.Contains(TrafficSessionTableDDL, "PROJECTION sessions_by_time") ||
+		!strings.Contains(TrafficSessionTableDDL, "ORDER BY (observed_at, session_uid)") {
+		t.Fatalf("session DDL must carry the time-ordered projection:\n%s", TrafficSessionTableDDL)
+	}
+	if !strings.Contains(TrafficSessionTableDDL, "deduplicate_merge_projection_mode = 'rebuild'") {
+		t.Fatalf("session DDL must enable projection rebuild mode:\n%s", TrafficSessionTableDDL)
+	}
 }
 
 // A deployment that already has the pre-P0 table must upgrade in place: every
@@ -125,6 +138,28 @@ func TestTrafficSessionTableUpgradeIsAdditive(t *testing.T) {
 		}
 		if !strings.Contains(TrafficSessionTableDDL, column.Name+" ") {
 			t.Fatalf("fresh DDL and the upgrade list disagree on %s", column.Name)
+		}
+	}
+}
+
+func TestMaterializeTrafficSessionProjectionTargetsOnePartition(t *testing.T) {
+	var query string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		query = string(body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client, err := NewHTTPClickHouse(HTTPClickHouseConfig{Endpoint: server.URL, Database: "lyflow"})
+	if err != nil {
+		t.Fatalf("create client: %v", err)
+	}
+	if err := client.MaterializeTrafficSessionProjection(context.Background(), "202612"); err != nil {
+		t.Fatalf("materialize projection: %v", err)
+	}
+	for _, fragment := range []string{"MATERIALIZE PROJECTION sessions_by_time", "IN PARTITION '202612'", "mutations_sync=0"} {
+		if !strings.Contains(query, fragment) {
+			t.Fatalf("materialize query missing %q: %s", fragment, query)
 		}
 	}
 }
