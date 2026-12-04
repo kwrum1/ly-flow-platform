@@ -5,6 +5,23 @@
 
 ## 2026-12-04
 
+### 生产加固：会话 fallback 超时 + 规则激活 canary（DONE）
+
+- `trafficStreamHandler` 现在携带 8s 请求 context；ClickHouse 预算 6s，
+  超时返回 504，PostgreSQL fallback 不再无限等待。此前
+  materialize 期间 CH 超时 + PG fallback 曾出现 60s 请求。
+- 规则激活在 `ActivateWithManifestCommit` commit 前执行 canary：
+  `LYFLOW_RULE_CANARY_SECONDS` 默认 10s，读取安全引擎实时 `/health`；
+  fresh degraded 则返回错误，由 lifecycle 恢复上一 manifest/runtime。
+- 真机（`.125`，server `main-4b56086`）：
+  - 冷 `traffic/sessions?limit=50` 1.32s；
+  - 宽时间窗请求 0.06s（Redis 过滤路径）；
+  - 手动同步 PT Research：15.7s（含 10s canary），engine reload 成功，
+    restarts=0；
+  - `/healthz` `/readyz` `/metrics` 仍 200。
+- 测试：`go test ./server/cmd ./server/analytics ./server/modules/auth`
+  通过；新增 canary 健康分类/禁用/实时 degraded 用例。
+
 ### P1 统一检索、ClickHouse 预算与默认口令（DONE）
 
 - 统一检索：
