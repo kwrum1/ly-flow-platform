@@ -52,11 +52,30 @@ const TrafficSessionTableDDL = `CREATE TABLE IF NOT EXISTS lyflow_traffic_sessio
   ingested_at DateTime64(6, 'UTC'),
   INDEX idx_observed_at observed_at TYPE minmax GRANULARITY 1,
   INDEX idx_community_id community_id TYPE bloom_filter GRANULARITY 4,
-  INDEX idx_flow_id flow_id TYPE bloom_filter GRANULARITY 4
+  INDEX idx_flow_id flow_id TYPE bloom_filter GRANULARITY 4,
+  PROJECTION sessions_by_time (
+    SELECT session_uid, observed_at, agent_id, sensor, src_ip, dst_ip,
+           src_port, dst_port, protocol, app_proto, vlan, community_id,
+           flow_id, direction, http_host, http_method, http_uri,
+           tls_sni, tls_ja3, tls_ja4, dns_query
+    ORDER BY (observed_at, session_uid)
+  )
 ) ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(observed_at)
 ORDER BY (session_uid)
-TTL toDateTime(observed_at) + INTERVAL 30 DAY`
+TTL toDateTime(observed_at) + INTERVAL 30 DAY
+SETTINGS deduplicate_merge_projection_mode = 'rebuild'`
+
+// trafficSessionProjectionDDL is applied to tables created before the time
+// projection existed. It keeps the ReplacingMergeTree dedup key on session_uid
+// intact; changing the table ORDER BY would make duplicate versions survive.
+const trafficSessionProjectionDDL = `PROJECTION IF NOT EXISTS sessions_by_time (
+  SELECT session_uid, observed_at, agent_id, sensor, src_ip, dst_ip,
+         src_port, dst_port, protocol, app_proto, vlan, community_id,
+         flow_id, direction, http_host, http_method, http_uri,
+         tls_sni, tls_ja3, tls_ja4, dns_query
+  ORDER BY (observed_at, session_uid)
+)`
 
 // trafficSessionColumns are added to an existing table by
 // EnsureTrafficSessionTable. ClickHouse accepts ADD COLUMN IF NOT EXISTS, so a
@@ -160,12 +179,38 @@ func (client *HTTPClickHouse) EnsureTrafficSessionTable(ctx context.Context) err
 			return fmt.Errorf("add ClickHouse traffic session column %s: %w", column.Name, err)
 		}
 	}
+	// ReplacingMergeTree refuses projections that cannot be deduplicated during
+	// merges. rebuild keeps the projection correct without changing the table's
+	// dedup ORDER BY (session_uid).
+	if _, err := client.execute(ctx, "ALTER TABLE lyflow_traffic_sessions MODIFY SETTING deduplicate_merge_projection_mode='rebuild'"); err != nil {
+		return fmt.Errorf("enable ClickHouse traffic session projection mode: %w", err)
+	}
+	if _, err := client.execute(ctx, "ALTER TABLE lyflow_traffic_sessions ADD "+trafficSessionProjectionDDL); err != nil {
+		return fmt.Errorf("add ClickHouse traffic session time projection: %w", err)
+	}
 	// A pre-existing table was created without retention, so the DDL above does
 	// not retroactively apply. MODIFY TTL is idempotent and fixes that in place.
 	if err := client.EnsureTrafficSessionTTL(ctx); err != nil {
 		return err
 	}
 	return nil
+}
+
+// MaterializeTrafficSessionProjection backfills the time projection for a
+// partition (or the whole table when partition is empty). It is deliberately
+// not called on startup: the mutation can take minutes on a multi-million-row
+// table and must be scheduled by an operator/migration job.
+func (client *HTTPClickHouse) MaterializeTrafficSessionProjection(ctx context.Context, partition string) error {
+	if client == nil {
+		return fmt.Errorf("ClickHouse session client is nil")
+	}
+	statement := "ALTER TABLE lyflow_traffic_sessions MATERIALIZE PROJECTION sessions_by_time"
+	if strings.TrimSpace(partition) != "" {
+		statement += " IN PARTITION " + quoteClickHouseString(strings.TrimSpace(partition))
+	}
+	statement += " SETTINGS mutations_sync=0"
+	_, err := client.execute(ctx, statement)
+	return err
 }
 
 func (client *HTTPClickHouse) InsertTrafficSession(ctx context.Context, session TrafficSessionRecord) error {
@@ -195,8 +240,8 @@ func (client *HTTPClickHouse) InsertTrafficSession(ctx context.Context, session 
 		Direction: session.Direction,
 		HTTPHost:  session.HTTPHost, HTTPMethod: session.HTTPMethod, HTTPURI: session.HTTPURI,
 		TLSSNI: session.TLSSNI, TLSJA3: session.TLSJA3, TLSJA4: session.TLSJA4,
-		DNSQuery:  session.DNSQuery,
-		RawEvent:  session.RawEvent,
+		DNSQuery:   session.DNSQuery,
+		RawEvent:   session.RawEvent,
 		IngestedAt: session.IngestedAt.UTC().Format("2006-01-02 15:04:05.000000"),
 	}
 	payload, err := json.Marshal(row)
@@ -250,6 +295,12 @@ type TrafficSessionPage struct {
 const queryTrafficSessionColumns = "session_uid, observed_at, agent_id, sensor, src_ip, dst_ip, " +
 	"src_port, dst_port, protocol, app_proto, vlan, community_id, flow_id, direction, " +
 	"http_host, http_method, http_uri, tls_sni, tls_ja3, tls_ja4, dns_query"
+
+// trafficSessionQuerySettings bounds accidental full-table scans. The HTTP
+// client timeout is 10s by default, so the server-side cap is slightly lower;
+// memory and rows are bounded to keep one bad filter from taking ClickHouse
+// down for every other query.
+const trafficSessionQuerySettings = " SETTINGS max_execution_time=8, max_memory_usage=1000000000, max_rows_to_read=200000000"
 
 // QueryTrafficSessions reads sessions from ClickHouse with server-side filtering
 // and pagination.
@@ -335,7 +386,7 @@ func (client *HTTPClickHouse) QueryTrafficSessions(ctx context.Context, query Tr
 		where = strings.Join(conditions, " AND ")
 	}
 
-	countSQL := "SELECT count() FROM lyflow_traffic_sessions WHERE " + where
+	countSQL := "SELECT count() FROM lyflow_traffic_sessions WHERE " + where + trafficSessionQuerySettings
 	body, err := client.execute(ctx, countSQL)
 	if err != nil {
 		return page, fmt.Errorf("count ClickHouse traffic sessions: %w", err)
@@ -347,7 +398,7 @@ func (client *HTTPClickHouse) QueryTrafficSessions(ctx context.Context, query Tr
 	sql := "SELECT " + queryTrafficSessionColumns +
 		" FROM lyflow_traffic_sessions WHERE " + where +
 		" ORDER BY observed_at DESC, session_uid DESC LIMIT " + strconv.Itoa(page.Limit) +
-		" OFFSET " + strconv.Itoa(page.Offset) + " FORMAT JSONEachRow"
+		" OFFSET " + strconv.Itoa(page.Offset) + trafficSessionQuerySettings + " FORMAT JSONEachRow"
 	body, err = client.execute(ctx, sql)
 	if err != nil {
 		return page, fmt.Errorf("query ClickHouse traffic sessions: %w", err)
@@ -377,16 +428,16 @@ type clickHouseTrafficSessionReadRow struct {
 	// quote_64bit_integers), to avoid precision loss in JavaScript clients.
 	// Declaring this as uint64 made every page fail to decode and silently fall
 	// back to Postgres, so the reader must accept both shapes.
-	FlowID      flexibleUint64 `json:"flow_id"`
-	Direction   string         `json:"direction"`
-	HTTPHost    string         `json:"http_host"`
-	HTTPMethod  string         `json:"http_method"`
-	HTTPURI     string         `json:"http_uri"`
-	TLSSNI      string         `json:"tls_sni"`
-	TLSJA3      string         `json:"tls_ja3"`
-	TLSJA4      string         `json:"tls_ja4"`
-	DNSQuery    string         `json:"dns_query"`
-	RawEvent    string         `json:"raw_event"`
+	FlowID     flexibleUint64 `json:"flow_id"`
+	Direction  string         `json:"direction"`
+	HTTPHost   string         `json:"http_host"`
+	HTTPMethod string         `json:"http_method"`
+	HTTPURI    string         `json:"http_uri"`
+	TLSSNI     string         `json:"tls_sni"`
+	TLSJA3     string         `json:"tls_ja3"`
+	TLSJA4     string         `json:"tls_ja4"`
+	DNSQuery   string         `json:"dns_query"`
+	RawEvent   string         `json:"raw_event"`
 }
 
 // flexibleUint64 accepts a JSON number or a quoted numeric string. ClickHouse
@@ -469,7 +520,7 @@ func (client *HTTPClickHouse) GetTrafficSession(ctx context.Context, sessionUID 
 		return nil, fmt.Errorf("session uid is required")
 	}
 	sql := "SELECT " + queryTrafficSessionColumns + ", raw_event FROM lyflow_traffic_sessions WHERE session_uid = " +
-		quoteClickHouseString(uid) + " ORDER BY version DESC LIMIT 1 FORMAT JSONEachRow"
+		quoteClickHouseString(uid) + " ORDER BY version DESC LIMIT 1" + trafficSessionQuerySettings + " FORMAT JSONEachRow"
 	body, err := client.execute(ctx, sql)
 	if err != nil {
 		return nil, fmt.Errorf("get ClickHouse traffic session %s: %w", uid, err)
