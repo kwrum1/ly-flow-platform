@@ -7945,10 +7945,18 @@ func trafficStreamHandler(cfg *Config, stream string) http.HandlerFunc {
 		startTime := parseOptionalTime(r.URL.Query().Get("start_time"))
 		endTime := parseOptionalTime(r.URL.Query().Get("end_time"))
 
-		items, total, err := loadTrafficStream(cfg, stream, limit, offset, query, agentID, srcIP, srcPort, dstIP, dstPort, startTime, endTime)
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		items, total, err := loadTrafficStream(ctx, cfg, stream, limit, offset, query, agentID, srcIP, srcPort, dstIP, dstPort, startTime, endTime)
 		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]interface{}{"code": 1, "message": err.Error()})
+			status := http.StatusInternalServerError
+			message := err.Error()
+			if errors.Is(err, context.DeadlineExceeded) {
+				status = http.StatusGatewayTimeout
+				message = "traffic session query timed out"
+			}
+			w.WriteHeader(status)
+			json.NewEncoder(w).Encode(map[string]interface{}{"code": 1, "message": message})
 			return
 		}
 
@@ -7966,14 +7974,13 @@ func trafficStreamHandler(cfg *Config, stream string) http.HandlerFunc {
 	}
 }
 
-func loadTrafficStream(cfg *Config, stream string, limit, offset int, query, agentID, srcIP, srcPort, dstIP, dstPort string, startTime, endTime *time.Time) ([]map[string]interface{}, int, error) {
+func loadTrafficStream(ctx context.Context, cfg *Config, stream string, limit, offset int, query, agentID, srcIP, srcPort, dstIP, dstPort string, startTime, endTime *time.Time) ([]map[string]interface{}, int, error) {
 	if stream == "sessions:semantic" {
-		return loadPersistentTrafficSessions(context.Background(), cfg, limit, offset, query, agentID, srcIP, srcPort, dstIP, dstPort, startTime, endTime)
+		return loadPersistentTrafficSessions(ctx, cfg, limit, offset, query, agentID, srcIP, srcPort, dstIP, dstPort, startTime, endTime)
 	}
 	if cfg.Redis == nil {
 		return nil, 0, fmt.Errorf("redis unavailable")
 	}
-	ctx := context.Background()
 	total64, err := cfg.Redis.XLen(ctx, stream).Result()
 	if err != nil {
 		return nil, 0, err
