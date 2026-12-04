@@ -7,6 +7,15 @@ import (
 	"testing"
 )
 
+func TestDefaultRuleSourceDomainsIncludesPTRuleRedirect(t *testing.T) {
+	for _, domain := range splitRuleAllowlist(defaultRuleSourceDomains) {
+		if domain == "ptrules.com" {
+			return
+		}
+	}
+	t.Fatal("default rule-source allowlist must include ptrules.com, the current PT redirect target")
+}
+
 func TestRuleRuntimeHTTP_reload_authenticates_as_authorized_control_principal(t *testing.T) {
 	// Given
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
