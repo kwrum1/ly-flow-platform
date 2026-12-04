@@ -2030,6 +2030,7 @@
       "symbols": [
         "Delete",
         "GetEventV2",
+        "PingClickHouse",
         "QueryEventsV2",
         "QueryRetention",
         "QueryTrafficSessions",
@@ -4273,6 +4274,64 @@
       ]
     },
     {
+      "id": "consumer:server/cmd/observability.go",
+      "kind": "consumer",
+      "path": "server/cmd/observability.go",
+      "symbols": [
+        "Flush",
+        "Hijack",
+        "Status",
+        "Unwrap",
+        "Write",
+        "WriteHeader",
+        "collectDependencyHealth",
+        "collectQueueHealth",
+        "healthzHandler",
+        "looksLikeOpaqueID",
+        "metricRoute",
+        "metricsAuthorized",
+        "metricsHandler",
+        "metricsMiddleware",
+        "numberValue",
+        "promLabel",
+        "readSecurityEngineHealth",
+        "readyzHandler",
+        "record",
+        "streamIDMillis",
+        "stringValue",
+        "writeHTTPMetrics",
+        "writeMetricHeader"
+      ],
+      "roles": [
+        "consumer"
+      ],
+      "streams": [
+        "alerts:dpi",
+        "alerts:log_audit",
+        "alerts:rasp",
+        "alerts:runtime",
+        "alerts:xdr",
+        "component_alerts:v2",
+        "events:xdr",
+        "flows:raw",
+        "telemetry:log_audit",
+        "telemetry:rasp",
+        "telemetry:runtime",
+        "telemetry:traffic"
+      ],
+      "schemas": [
+        "lyflow.security_event.v1"
+      ],
+      "owner": "server",
+      "phases": [
+        "reader_first",
+        "dual_write",
+        "reconcile",
+        "read_switch",
+        "observe"
+      ]
+    },
+    {
       "id": "consumer:server/cmd/rule_platform.go",
       "kind": "consumer",
       "path": "server/cmd/rule_platform.go",
@@ -4443,6 +4502,7 @@
       "symbols": [
         "Delete",
         "GetEventV2",
+        "PingClickHouse",
         "QueryEventsV2",
         "QueryRetention",
         "QueryTrafficSessions",
@@ -7310,6 +7370,64 @@
       ]
     },
     {
+      "id": "producer:server/cmd/observability.go",
+      "kind": "producer",
+      "path": "server/cmd/observability.go",
+      "symbols": [
+        "Flush",
+        "Hijack",
+        "Status",
+        "Unwrap",
+        "Write",
+        "WriteHeader",
+        "collectDependencyHealth",
+        "collectQueueHealth",
+        "healthzHandler",
+        "looksLikeOpaqueID",
+        "metricRoute",
+        "metricsAuthorized",
+        "metricsHandler",
+        "metricsMiddleware",
+        "numberValue",
+        "promLabel",
+        "readSecurityEngineHealth",
+        "readyzHandler",
+        "record",
+        "streamIDMillis",
+        "stringValue",
+        "writeHTTPMetrics",
+        "writeMetricHeader"
+      ],
+      "roles": [
+        "producer"
+      ],
+      "streams": [
+        "alerts:dpi",
+        "alerts:log_audit",
+        "alerts:rasp",
+        "alerts:runtime",
+        "alerts:xdr",
+        "component_alerts:v2",
+        "events:xdr",
+        "flows:raw",
+        "telemetry:log_audit",
+        "telemetry:rasp",
+        "telemetry:runtime",
+        "telemetry:traffic"
+      ],
+      "schemas": [
+        "lyflow.security_event.v1"
+      ],
+      "owner": "server",
+      "phases": [
+        "reader_first",
+        "dual_write",
+        "reconcile",
+        "read_switch",
+        "observe"
+      ]
+    },
+    {
       "id": "producer:server/cmd/security_event_handler.go",
       "kind": "producer",
       "path": "server/cmd/security_event_handler.go",
@@ -7342,6 +7460,7 @@
       "symbols": [
         "Delete",
         "GetEventV2",
+        "PingClickHouse",
         "QueryEventsV2",
         "QueryRetention",
         "QueryTrafficSessions",
@@ -8411,6 +8530,7 @@
         "backupDirectoryReport",
         "buildVersionInfo",
         "checkBackupDirectory",
+        "checkClickHouse",
         "checkMigrationFlags",
         "checkPostgres",
         "checkRedis",
@@ -9065,6 +9185,64 @@
       ],
       "schemas": [
         "lyflow.component_alert.v1",
+        "lyflow.security_event.v1"
+      ],
+      "owner": "server",
+      "phases": [
+        "reader_first",
+        "dual_write",
+        "reconcile",
+        "read_switch",
+        "observe"
+      ]
+    },
+    {
+      "id": "stream:server/cmd/observability.go",
+      "kind": "stream",
+      "path": "server/cmd/observability.go",
+      "symbols": [
+        "Flush",
+        "Hijack",
+        "Status",
+        "Unwrap",
+        "Write",
+        "WriteHeader",
+        "collectDependencyHealth",
+        "collectQueueHealth",
+        "healthzHandler",
+        "looksLikeOpaqueID",
+        "metricRoute",
+        "metricsAuthorized",
+        "metricsHandler",
+        "metricsMiddleware",
+        "numberValue",
+        "promLabel",
+        "readSecurityEngineHealth",
+        "readyzHandler",
+        "record",
+        "streamIDMillis",
+        "stringValue",
+        "writeHTTPMetrics",
+        "writeMetricHeader"
+      ],
+      "roles": [
+        "stream"
+      ],
+      "streams": [
+        "alerts:dpi",
+        "alerts:log_audit",
+        "alerts:rasp",
+        "alerts:runtime",
+        "alerts:xdr",
+        "component_alerts:v2",
+        "events:xdr",
+        "flows:raw",
+        "telemetry:log_audit",
+        "telemetry:rasp",
+        "telemetry:runtime",
+        "telemetry:traffic"
+      ],
+      "schemas": [
         "lyflow.security_event.v1"
       ],
       "owner": "server",
