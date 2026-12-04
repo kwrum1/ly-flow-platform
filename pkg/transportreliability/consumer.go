@@ -112,22 +112,35 @@ func (consumer *RedisConsumer) Handle(ctx context.Context, stream string, messag
 }
 
 func (consumer *RedisConsumer) Reclaim(ctx context.Context, stream string, handler Handler) error {
+	_, err := consumer.ReclaimUntil(ctx, stream, handler, nil)
+	return err
+}
+
+// ReclaimUntil drains pending entries until the stream is empty or stop says
+// the caller's budget is exhausted. It stops between batches, never in the
+// middle of a delivery, so a budget pause leaves the remaining entries pending
+// for the next tick instead of failing the handler. The returned bool reports
+// whether it stopped early.
+func (consumer *RedisConsumer) ReclaimUntil(ctx context.Context, stream string, handler Handler, stop func() bool) (bool, error) {
 	start := "0-0"
 	for {
+		if stop != nil && stop() {
+			return true, nil
+		}
 		messages, next, err := consumer.client.XAutoClaim(ctx, &redis.XAutoClaimArgs{
 			Stream: stream, Group: consumer.group, Consumer: consumer.consumer,
 			MinIdle: consumer.claimIdle, Start: start, Count: consumer.claimSize,
 		}).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
-			return fmt.Errorf("reclaim pending stream %s: %w", stream, err)
+			return false, fmt.Errorf("reclaim pending stream %s: %w", stream, err)
 		}
 		if len(messages) > 0 {
 			if err := consumer.Handle(ctx, stream, messages, handler); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if next == "0-0" || len(messages) == 0 {
-			return nil
+			return false, nil
 		}
 		start = next
 	}

@@ -10,6 +10,17 @@ import (
 	"time"
 )
 
+func TestReclaimUntilStopsBetweenBatchesWithoutTouchingRedis(t *testing.T) {
+	consumer := NewRedisConsumer(ConsumerConfig{})
+	stopped, err := consumer.ReclaimUntil(context.Background(), "stream", nil, func() bool { return true })
+	if err != nil {
+		t.Fatalf("stop before first batch should not touch Redis: %v", err)
+	}
+	if !stopped {
+		t.Fatal("ReclaimUntil did not report the early stop")
+	}
+}
+
 func TestRetryRunsBoundedAttemptsWithDeterministicJitter(t *testing.T) {
 	// Given
 	policy := RetryPolicy{MaxAttempts: 3, BaseDelay: 10 * time.Millisecond, MaxDelay: 20 * time.Millisecond, Jitter: 0.25}
