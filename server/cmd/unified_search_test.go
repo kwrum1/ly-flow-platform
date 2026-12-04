@@ -60,7 +60,7 @@ func TestBuildUnifiedSearchSQLPushesFiltersAndKeysetDown(t *testing.T) {
 		t.Fatalf("build filter: %v", err)
 	}
 	countSQL, rowsSQL, countArgs, rowsArgs := buildUnifiedSearchSQL(filter)
-	for _, fragment := range []string{"event_type LIKE 'xdr.%'", "timestamp >= $1", "timestamp < $2", "lower(COALESCE(severity", "lower(COALESCE(status", "lower(event_type) LIKE", "(timestamp, id) <"} {
+	for _, fragment := range []string{"event_type LIKE 'xdr.%'", "timestamp >= $1", "timestamp < $2", "lower(COALESCE(severity", "lower(COALESCE(status", "lower(event_type) LIKE", "src_ip::text", "dst_ip::text", "(timestamp, id) <"} {
 		if !strings.Contains(rowsSQL, fragment) {
 			t.Fatalf("rows SQL missing %q:\n%s", fragment, rowsSQL)
 		}

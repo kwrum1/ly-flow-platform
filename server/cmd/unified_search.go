@@ -172,7 +172,7 @@ func buildUnifiedSearchSQL(filter unifiedSearchFilter) (string, string, []interf
 	countSQL := "SELECT COUNT(*) FROM events WHERE " + whereSQL
 	countArgs := append([]interface{}(nil), args...)
 	rowsSQL := "SELECT id, event_uid, event_type, COALESCE(severity, ''), COALESCE(source, ''), " +
-		"COALESCE(src_ip, ''), COALESCE(dst_ip, ''), COALESCE(status, 'new'), timestamp, created_at " +
+		"COALESCE(src_ip::text, ''), COALESCE(dst_ip::text, ''), COALESCE(status, 'new'), timestamp, created_at " +
 		"FROM events WHERE " + whereSQL + " ORDER BY timestamp DESC, id DESC LIMIT $" + strconv.Itoa(next)
 	rowsArgs := append(args, filter.Limit+1)
 	if !filter.HasCursor && filter.Offset > 0 {
