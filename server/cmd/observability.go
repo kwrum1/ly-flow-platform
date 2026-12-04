@@ -196,6 +196,16 @@ type queueHealth struct {
 	Pending    int64
 	LagEntries int64
 	LagSeconds float64
+	Critical   bool
+}
+
+// readinessStreams are the streams that carry live detection input. Append-only
+// XDR history streams (events:xdr, alerts:xdr) have their own retention and are
+// reported for visibility but must not make the API unready.
+var readinessStreams = map[string]bool{
+	"telemetry:traffic": true, "telemetry:runtime": true, "telemetry:rasp": true, "telemetry:log_audit": true,
+	"alerts:dpi": true, "alerts:runtime": true, "alerts:rasp": true, "alerts:log_audit": true,
+	"component_alerts:v2": true,
 }
 
 func collectQueueHealth(ctx context.Context, cfg *Config) ([]queueHealth, error) {
@@ -255,6 +265,7 @@ func collectQueueHealth(ctx context.Context, cfg *Config) ([]queueHealth, error)
 				result = append(result, queueHealth{
 					Stream: stream, Group: wanted, Length: length,
 					Pending: info.Pending, LagEntries: info.Lag, LagSeconds: lagSeconds,
+					Critical: readinessStreams[stream],
 				})
 			}
 		}
@@ -272,6 +283,32 @@ func streamIDMillis(id string) int64 {
 }
 
 func readSecurityEngineHealth(ctx context.Context, cfg *Config) (map[string]interface{}, error) {
+	// Prefer the engine's own /health endpoint: it is live, includes the
+	// restart count/reason, and does not depend on a health event being
+	// published after the last restart.
+	if cfg != nil && strings.TrimSpace(cfg.SecurityEngineReloadURL) != "" {
+		if healthURL, err := ruleHealthURL(cfg.SecurityEngineReloadURL); err == nil {
+			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+			if requestErr == nil {
+				client := &http.Client{Timeout: 2 * time.Second}
+				response, doErr := client.Do(request)
+				if doErr == nil {
+					defer response.Body.Close()
+					var payload map[string]interface{}
+					if decodeErr := json.NewDecoder(response.Body).Decode(&payload); decodeErr == nil {
+						if control, ok := payload["control_health"].(map[string]interface{}); ok {
+							control["source"] = "direct"
+							control["fresh"] = true
+							return control, nil
+						}
+						payload["source"] = "direct"
+						payload["fresh"] = true
+						return payload, nil
+					}
+				}
+			}
+		}
+	}
 	if cfg == nil || cfg.Redis == nil {
 		return nil, errors.New("redis client unavailable")
 	}
@@ -292,6 +329,13 @@ func readSecurityEngineHealth(ctx context.Context, cfg *Config) (map[string]inte
 	var payload map[string]interface{}
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		return nil, err
+	}
+	payload["source"] = "control_stream"
+	payload["fresh"] = false
+	if watchdog, ok := payload["watchdog_at"].(string); ok {
+		if parsed, err := time.Parse(time.RFC3339Nano, watchdog); err == nil && time.Since(parsed) <= 5*time.Minute {
+			payload["fresh"] = true
+		}
 	}
 	return payload, nil
 }
@@ -318,9 +362,12 @@ func readyzHandler(cfg *Config) http.HandlerFunc {
 			ready = false
 		}
 		for _, queue := range queues {
-			if queue.LagSeconds > 300 || queue.Pending > 10000 {
+			if queue.Critical && (queue.LagSeconds > 300 || queue.Pending > 10000) {
 				ready = false
 			}
+		}
+		if fresh, _ := securityEngine["fresh"].(bool); fresh && stringValue(securityEngine["status"]) == "degraded" {
+			ready = false
 		}
 		status := http.StatusOK
 		state := "ready"
@@ -433,8 +480,14 @@ func metricsHandler(cfg *Config) http.HandlerFunc {
 			if limits, ok := securityEngine["limits"].(map[string]interface{}); ok {
 				budget = numberValue(limits["cpu_budget_ms"])
 			}
+			fresh := 0
+			if value, ok := securityEngine["fresh"].(bool); ok && value {
+				fresh = 1
+			}
 			appendMetricHeader(&builder, "lyflow_security_engine_info", "Last security-engine control health snapshot.", "gauge")
 			fmt.Fprintf(&builder, "lyflow_security_engine_info{status=\"%s\",reason=\"%s\"} 1\n", promLabel(status), promLabel(reason))
+			appendMetricHeader(&builder, "lyflow_security_engine_fresh", "Whether the security-engine health snapshot is live/recent.", "gauge")
+			fmt.Fprintf(&builder, "lyflow_security_engine_fresh %d\n", fresh)
 			appendMetricHeader(&builder, "lyflow_security_engine_restart_count", "Security-engine reported restart count.", "gauge")
 			fmt.Fprintf(&builder, "lyflow_security_engine_restart_count %.0f\n", restarts)
 			appendMetricHeader(&builder, "lyflow_security_engine_cpu_budget_ms", "Security-engine configured CPU budget.", "gauge")
