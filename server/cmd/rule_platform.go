@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
@@ -1164,20 +1165,97 @@ func startRuleSyncScheduler(cfg *Config) {
 		return
 	}
 	interval := time.Duration(hours) * time.Hour
-	log.Printf("rule auto-sync enabled: every %s", interval)
-	timer := time.NewTimer(2 * time.Minute)
+	loc := ruleSyncLocation()
+	jitter := time.Duration(toInt(getEnv("LYFLOW_RULE_SYNC_JITTER_MINUTES", "10"))) * time.Minute
+	if jitter < 0 {
+		jitter = 0
+	}
+	const startupGrace = 10 * time.Minute
+	delay := nextRuleSyncDelay(time.Now(), interval, loc, jitter, startupGrace)
+	log.Printf("rule auto-sync enabled: every %s, next run in %s (%s)", interval, delay.Round(time.Minute), time.Now().Add(delay).In(loc).Format(time.RFC3339))
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for {
 		select {
 		case <-timer.C:
 			startRulePlatformSyncAll(cfg, 0, auth.RoleAdmin)
-			timer.Reset(interval)
+			next := nextRuleSyncDelay(time.Now(), interval, loc, jitter, startupGrace)
+			log.Printf("rule auto-sync next run in %s (%s)", next.Round(time.Minute), time.Now().Add(next).In(loc).Format(time.RFC3339))
+			timer.Reset(next)
 		}
 	}
 }
 
-// rulePlatformFreshness reports how old the newest upstream sync is. A rule
-// pack that has never been synced is "degraded", not "ok".
+func ruleSyncLocation() *time.Location {
+	name := strings.TrimSpace(getEnv("LYFLOW_RULE_SYNC_TIMEZONE", "Asia/Shanghai"))
+	if name == "" {
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		log.Printf("rule auto-sync: timezone %q unavailable, using UTC: %v", name, err)
+		return time.UTC
+	}
+	return loc
+}
+
+// nextRuleSyncDelay anchors the daily refresh to 02:00 local time instead of
+// "two minutes after the process happened to restart". A restart must never
+// trigger a full upstream sync, and a restart at 01:55 must not fire at 02:00.
+// Intervals shorter than a day keep their relative cadence.
+func nextRuleSyncDelay(now time.Time, interval time.Duration, loc *time.Location, jitter, startupGrace time.Duration) time.Duration {
+	if interval <= 0 {
+		return 0
+	}
+	delay := interval
+	if interval == 24*time.Hour {
+		if loc == nil {
+			loc = time.UTC
+		}
+		local := now.In(loc)
+		target := time.Date(local.Year(), local.Month(), local.Day(), 2, 0, 0, 0, loc)
+		if !target.After(local) {
+			target = target.Add(24 * time.Hour)
+		}
+		// The wall-clock window is for the common daily case. Longer
+		// intervals keep their relative duration and are not forced onto a
+		// different schedule.
+		delay = target.Sub(now)
+	}
+	if jitter > 0 {
+		delay += time.Duration(rand.Int63n(int64(jitter)))
+	}
+	if delay < startupGrace {
+		if interval >= 24*time.Hour {
+			delay += 24 * time.Hour
+		} else {
+			delay = startupGrace
+		}
+	}
+	return delay
+}
+
+// ruleSourceFreshnessState classifies one updatable source. The previous
+// implementation used max(synced_at) across all sources, so one fresh feed
+// hid every stale feed.
+func ruleSourceFreshnessState(last *time.Time, interval time.Duration, now time.Time) (string, float64) {
+	if last == nil || last.IsZero() {
+		return "never_synced", 0
+	}
+	age := now.Sub(last.UTC())
+	if age < 0 {
+		age = 0
+	}
+	hours := math.Round(age.Hours()*10) / 10
+	if interval > 0 && age > interval*3/2 {
+		return "stale", hours
+	}
+	return "fresh", hours
+}
+
+// rulePlatformFreshness reports freshness per updatable source. A single
+// fresh feed must not mask a stale one, and restricted/bundled/local sources
+// are not part of the upstream freshness contract.
 func rulePlatformFreshness(ctx context.Context, cfg *Config) componentStatus {
 	intervalHours := toInt(getEnv("LYFLOW_RULE_SYNC_INTERVAL_HOURS", "24"))
 	if intervalHours <= 0 {
@@ -1186,25 +1264,71 @@ func rulePlatformFreshness(ctx context.Context, cfg *Config) componentStatus {
 	if cfg == nil || cfg.DBPool == nil {
 		return componentStatus{Status: "error", Message: "database unavailable"}
 	}
-	var last *time.Time
-	if err := cfg.DBPool.QueryRow(ctx, `SELECT max(synced_at) FROM rule_source_versions`).Scan(&last); err != nil {
+	interval := time.Duration(intervalHours) * time.Hour
+	rows, err := cfg.DBPool.Query(ctx, `
+		SELECT s.id, s.name,
+		       (SELECT max(v.synced_at) FROM rule_source_versions v
+		         WHERE v.source_id = s.id AND v.sync_status = 'synced') AS last_sync
+		  FROM rule_sources s
+		 WHERE s.updatable = true AND s.bundled = false AND s.restricted = false
+		 ORDER BY s.id`)
+	if err != nil {
 		return componentStatus{Status: "unknown", Message: err.Error()}
 	}
-	if last == nil || last.IsZero() {
-		return componentStatus{Status: "degraded", Message: "no rule source has ever been synced", Details: map[string]interface{}{"auto_sync": true, "interval_hours": intervalHours}}
+	defer rows.Close()
+
+	now := time.Now().UTC()
+	sources := make([]map[string]interface{}, 0, 12)
+	staleSources := make([]string, 0)
+	oldestAge := 0.0
+	overall := "ok"
+	for rows.Next() {
+		var sourceID, name string
+		var last *time.Time
+		if err := rows.Scan(&sourceID, &name, &last); err != nil {
+			return componentStatus{Status: "unknown", Message: err.Error()}
+		}
+		state, ageHours := ruleSourceFreshnessState(last, interval, now)
+		if ageHours > oldestAge {
+			oldestAge = ageHours
+		}
+		if state != "fresh" && overall == "ok" {
+			overall = "degraded"
+		}
+		entry := map[string]interface{}{
+			"source_id": sourceID,
+			"name":      name,
+			"status":    state,
+			"age_hours": ageHours,
+		}
+		if last != nil && !last.IsZero() {
+			entry["last_sync_at"] = last.UTC().Format(time.RFC3339)
+			entry["stale_after"] = last.Add(interval * 3 / 2).UTC().Format(time.RFC3339)
+		}
+		if state != "fresh" {
+			staleSources = append(staleSources, sourceID)
+		}
+		sources = append(sources, entry)
 	}
-	age := time.Since(*last)
+	if err := rows.Err(); err != nil {
+		return componentStatus{Status: "unknown", Message: err.Error()}
+	}
+	if len(sources) == 0 {
+		return componentStatus{Status: "degraded", Message: "no updatable rule sources are configured", Details: map[string]interface{}{"auto_sync": true, "interval_hours": intervalHours, "sources": sources}}
+	}
 	details := map[string]interface{}{
-		"auto_sync":      true,
-		"interval_hours": intervalHours,
-		"last_sync_at":   last.UTC().Format(time.RFC3339),
-		"age_hours":      math.Round(age.Hours()*10) / 10,
-		"stale_after":    last.Add(time.Duration(intervalHours) * 3 / 2 * time.Hour).UTC().Format(time.RFC3339),
+		"auto_sync":        true,
+		"interval_hours":   intervalHours,
+		"oldest_age_hours": oldestAge,
+		"sources":          sources,
+		"stale_sources":    staleSources,
 	}
-	if age > time.Duration(intervalHours)*3/2*time.Hour {
-		return componentStatus{Status: "degraded", Message: "rule sources are older than the freshness budget", Details: details}
+	switch overall {
+	case "degraded":
+		return componentStatus{Status: "degraded", Message: "some rule sources are stale or never synced", Details: details}
+	default:
+		return componentStatus{Status: "ok", Message: "all updatable rule sources are fresh", Details: details}
 	}
-	return componentStatus{Status: "ok", Message: "rule sources are fresh", Details: details}
 }
 
 // syncAllRulePlatformSources starts the background job and returns immediately.
