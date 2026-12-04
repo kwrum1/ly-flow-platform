@@ -108,16 +108,23 @@ func (e *Engine) consumeOnce(ctx context.Context) error {
 		e.health.degrade("transport_unavailable", false)
 		return fmt.Errorf("renew reliable producer lease: %w", err)
 	}
-	started := time.Now()
+	// The budget is a cooperative yield, not a fatal condition. Reclaim stops
+	// between batches and leaves the rest pending for the next tick; returning
+	// ErrRuntimeCPUBudget here used to make the supervisor restart the process.
+	deadline := time.Now().Add(e.cfg.CPUBudget)
 	for _, stream := range e.cfg.InputStreams {
-		if err := e.reliable.Reclaim(ctx, stream, e.process); err != nil {
+		stopped, err := e.reliable.ReclaimUntil(ctx, stream, e.process, func() bool {
+			return time.Now().After(deadline)
+		})
+		if err != nil {
 			e.health.degrade("transport_unavailable", false)
 			return fmt.Errorf("reclaim pending stream %s: %w", stream, err)
 		}
 		e.health.touchWatchdog()
-		if time.Since(started) > e.cfg.CPUBudget {
+		if stopped {
 			e.health.degrade("cpu_budget_exceeded", false)
-			return ErrRuntimeCPUBudget
+			e.yield(ctx)
+			return nil
 		}
 	}
 	streams := make([]string, 0, len(e.cfg.InputStreams)*2)
@@ -137,15 +144,38 @@ func (e *Engine) consumeOnce(ctx context.Context) error {
 			return fmt.Errorf("read input streams: %w", err)
 		}
 		e.health.touchWatchdog()
+		e.health.recover()
 		return nil
 	}
 	e.health.touchWatchdog()
 	for _, result := range results {
+		// A batch is already claimed; process it atomically, then yield if the
+		// budget ran out. This bounds the overshoot to one ReadCount batch.
 		if err := e.reliable.Handle(ctx, result.Stream, result.Messages, e.process); err != nil {
 			return fmt.Errorf("durable handoff for %s: %w", result.Stream, err)
 		}
+		if time.Now().After(deadline) {
+			e.health.degrade("cpu_budget_exceeded", false)
+			e.yield(ctx)
+			return nil
+		}
 	}
+	e.health.recover()
 	return nil
+}
+
+// yield gives other goroutines and the scheduler a chance to run when the
+// cooperative budget is exhausted. It is interruptible so shutdown is not
+// delayed by the pause.
+func (e *Engine) yield(ctx context.Context) {
+	pause := 100 * time.Millisecond
+	if e.cfg.ReadBlock > 0 && e.cfg.ReadBlock < pause {
+		pause = e.cfg.ReadBlock
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(pause):
+	}
 }
 
 func (e *Engine) process(ctx context.Context, delivery transport.Delivery) (transport.DurableOutcome, error) {
