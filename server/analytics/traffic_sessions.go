@@ -387,21 +387,30 @@ func (client *HTTPClickHouse) QueryTrafficSessions(ctx context.Context, query Tr
 	}
 
 	countSQL := "SELECT count() FROM lyflow_traffic_sessions WHERE " + where + trafficSessionQuerySettings
-	body, err := client.execute(ctx, countSQL)
-	if err != nil {
-		return page, fmt.Errorf("count ClickHouse traffic sessions: %w", err)
-	}
-	if parsed, err := strconv.ParseInt(strings.TrimSpace(string(body)), 10, 64); err == nil {
-		page.Total = int(parsed)
-	}
-
 	sql := "SELECT " + queryTrafficSessionColumns +
 		" FROM lyflow_traffic_sessions WHERE " + where +
 		" ORDER BY observed_at DESC, session_uid DESC LIMIT " + strconv.Itoa(page.Limit) +
 		" OFFSET " + strconv.Itoa(page.Offset) + trafficSessionQuerySettings + " FORMAT JSONEachRow"
-	body, err = client.execute(ctx, sql)
+
+	type queryResult struct {
+		body []byte
+		err  error
+	}
+	countCh := make(chan queryResult, 1)
+	go func() {
+		body, err := client.execute(ctx, countSQL)
+		countCh <- queryResult{body: body, err: err}
+	}()
+	body, err := client.execute(ctx, sql)
+	countResult := <-countCh
 	if err != nil {
 		return page, fmt.Errorf("query ClickHouse traffic sessions: %w", err)
+	}
+	if countResult.err != nil {
+		return page, fmt.Errorf("count ClickHouse traffic sessions: %w", countResult.err)
+	}
+	if parsed, err := strconv.ParseInt(strings.TrimSpace(string(countResult.body)), 10, 64); err == nil {
+		page.Total = int(parsed)
 	}
 	items, err := decodeTrafficSessionRows(body)
 	if err != nil {
