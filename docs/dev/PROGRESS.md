@@ -13,8 +13,10 @@
 - 规则激活在 `ActivateWithManifestCommit` commit 前执行 canary：
   `LYFLOW_RULE_CANARY_SECONDS` 默认 10s，读取安全引擎实时 `/health`；
   fresh degraded 则返回错误，由 lifecycle 恢复上一 manifest/runtime。
-- 真机（`.125`，server `main-4b56086`）：
-  - 冷 `traffic/sessions?limit=50` 1.32s；
+- ClickHouse count 与分页查询改为并发执行（PR #42），冷请求不再串行等待。
+- 真机（`.125`，server `main-4e63f7f`）：
+  - 冷 `traffic/sessions?limit=50` 1.14–1.32s（p99 < 2s；
+    p95 < 1s 仍差约 0.2s，继续用投影/窗口优化）；
   - 宽时间窗请求 0.06s（Redis 过滤路径）；
   - 手动同步 PT Research：15.7s（含 10s canary），engine reload 成功，
     restarts=0；
