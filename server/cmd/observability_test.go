@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,5 +89,34 @@ func TestMetricRouteNormalizesOpaqueIDs(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/traffic/sessions/1234567890abcdef", nil)
 	if got := metricRoute(request); got != "/api/v1/traffic/sessions/:id" {
 		t.Fatalf("route = %q", got)
+	}
+}
+
+func TestReadinessStreamsExcludeAppendOnlyXDRHistory(t *testing.T) {
+	if readinessStreams["events:xdr"] || readinessStreams["alerts:xdr"] {
+		t.Fatal("append-only XDR history streams must not gate readiness")
+	}
+	if !readinessStreams["telemetry:traffic"] || !readinessStreams["alerts:dpi"] {
+		t.Fatal("live detection streams must gate readiness")
+	}
+}
+
+func TestReadSecurityEngineHealthPrefersLiveEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"control_health":{"status":"healthy","reason":"","restart_count":2}}`))
+	}))
+	defer server.Close()
+	payload, err := readSecurityEngineHealth(context.Background(), &Config{SecurityEngineReloadURL: server.URL + "/reload"})
+	if err != nil {
+		t.Fatalf("readSecurityEngineHealth: %v", err)
+	}
+	if payload["source"] != "direct" || payload["fresh"] != true {
+		t.Fatalf("payload = %#v", payload)
+	}
+	if numberValue(payload["restart_count"]) != 2 {
+		t.Fatalf("restart_count = %v", payload["restart_count"])
 	}
 }

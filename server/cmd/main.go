@@ -686,8 +686,10 @@ func healthHandler(cfg *Config) http.HandlerFunc {
 				response["status"] = "degraded"
 			}
 		}
-		if status := stringValue(securityEngine["status"]); status != "" && status != "healthy" {
-			response["status"] = "degraded"
+		if fresh, _ := securityEngine["fresh"].(bool); fresh {
+			if status := stringValue(securityEngine["status"]); status != "" && status != "healthy" {
+				response["status"] = "degraded"
+			}
 		}
 		if cfg != nil && cfg.XDRGraph != nil {
 			xdrHealth := cfg.XDRGraph.Health()

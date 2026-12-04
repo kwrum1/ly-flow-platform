@@ -49,6 +49,24 @@ server { \
         expires 1y; \
     } \
     \
+    location = /healthz { \
+        proxy_pass $ly_server_upstream; \
+        proxy_set_header Host $host; \
+        proxy_set_header X-Forwarded-Proto https; \
+    } \
+    \
+    location = /readyz { \
+        proxy_pass $ly_server_upstream; \
+        proxy_set_header Host $host; \
+        proxy_set_header X-Forwarded-Proto https; \
+    } \
+    \
+    location = /metrics { \
+        proxy_pass $ly_server_upstream; \
+        proxy_set_header Host $host; \
+        proxy_set_header X-Forwarded-Proto https; \
+    } \
+    \
     location / { \
         try_files $uri /index.html; \
     } \
