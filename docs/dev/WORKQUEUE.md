@@ -109,3 +109,17 @@
 > 三个修复：分块读取、state 丢失重放、EVE session 类型过滤；`.125` 已部署
 > `main-1a44dd6`，16:00Z 的 34/34 条 alert 恢复入库。详见
 > `docs/dev/ALERT-TUNING-2026-11-12.md` 第 6 节。
+
+## 2026-12-04：生产闭环专项
+
+| ID | 任务 | 状态 | 验收 |
+|---|---|---|---|
+| R1 | 规则同步锚定本地 02:00 + jitter + 启动宽限 | DONE | `.125` 重启后未触发同步，下次 02:05 |
+| R2 | 规则新鲜度按源计算 | DONE | 单源 stale 不再被其他源掩盖 |
+| R3 | 排除 `catalog-%` 占位版本 | DONE | PT 显示真实 `last_sync_at` |
+| R4 | PT Research 可用源与跳转域名 | DONE | 137 条转换，bundle 激活，freshness ok |
+| R5 | 安全引擎 CPU 预算让出，不重启 | DONE | engine `restart_count=0`，预算用尽只降级 |
+| R6 | 采集关闭态与全关闭汇总 | DONE | `/debug/components` capture=disabled |
+
+详见 `PROGRESS.md` 2026-12-04 和两份设计文档。后续 P0/P1（`/metrics`、
+health/readiness、查询下推）仍按设计文档推进。
