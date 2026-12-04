@@ -14,7 +14,7 @@ func installedRuleSourceVersion(ctx context.Context, cfg *Config, sourceID strin
 		return ""
 	}
 	var digest string
-	err := cfg.DBPool.QueryRow(ctx, "SELECT content_hash FROM rule_source_versions WHERE source_id=$1 AND sync_status='synced' ORDER BY synced_at DESC NULLS LAST LIMIT 1", platformID).Scan(&digest)
+	err := cfg.DBPool.QueryRow(ctx, "SELECT content_hash FROM rule_source_versions WHERE source_id=$1 AND sync_status='synced' AND version NOT LIKE 'catalog-%' ORDER BY synced_at DESC NULLS LAST LIMIT 1", platformID).Scan(&digest)
 	if err != nil {
 		return ""
 	}

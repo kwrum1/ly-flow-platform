@@ -322,6 +322,7 @@ func loadRulePlatformSources(ctx context.Context, cfg *Config) ([]map[string]int
 			SELECT version, content_hash, sync_status, synced_at
 			FROM rule_source_versions
 			WHERE source_id = rs.id
+			  AND (rs.updatable = false OR version NOT LIKE 'catalog-%')
 			ORDER BY synced_at DESC
 			LIMIT 1
 		) v ON true
@@ -1268,7 +1269,9 @@ func rulePlatformFreshness(ctx context.Context, cfg *Config) componentStatus {
 	rows, err := cfg.DBPool.Query(ctx, `
 		SELECT s.id, s.name,
 		       (SELECT max(v.synced_at) FROM rule_source_versions v
-		         WHERE v.source_id = s.id AND v.sync_status = 'synced') AS last_sync
+		         WHERE v.source_id = s.id
+		           AND v.sync_status = 'synced'
+		           AND v.version NOT LIKE 'catalog-%') AS last_sync
 		  FROM rule_sources s
 		 WHERE s.updatable = true AND s.bundled = false AND s.restricted = false
 		 ORDER BY s.id`)
