@@ -295,3 +295,60 @@ func TestCaptureQualityFromCapabilities(t *testing.T) {
 		t.Fatal("empty capabilities produced a capture quality")
 	}
 }
+
+func TestCaptureQualityCarriesCollectorEnabled(t *testing.T) {
+	capabilities := map[string]interface{}{
+		"traffic_collector": map[string]interface{}{
+			"enabled":         false,
+			"status":          "disabled",
+			"capture_quality": map[string]interface{}{"sensor_status": "disabled"},
+		},
+	}
+	quality, ok := captureQualityFromCapabilities(capabilities)
+	if !ok {
+		t.Fatal("capture quality not extracted")
+	}
+	if enabled, ok := quality["enabled"].(bool); !ok || enabled {
+		t.Fatalf("collector enabled flag not propagated: %#v", quality)
+	}
+	if status, _ := quality["status"].(string); status != "disabled" {
+		t.Fatalf("collector status not propagated: %#v", quality)
+	}
+	// The heartbeat payload must not be mutated: other consumers read it too.
+	collector := capabilities["traffic_collector"].(map[string]interface{})
+	if _, mutated := collector["capture_quality"].(map[string]interface{})["enabled"]; mutated {
+		t.Fatal("capture_quality was mutated in place")
+	}
+}
+
+func TestEvaluateCaptureHealthCollectorDisabledIsDisabled(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	quality := captureQualityFixture(map[string]interface{}{
+		"enabled":       false,
+		"sensor_status": "disabled",
+		"loss_status":   "unknown",
+	})
+	record := evaluateCaptureHealth("agent-disabled", quality, nil, now)
+	if record.State != captureStateDisabled {
+		t.Fatalf("state = %s (%v)", record.State, record.Reasons)
+	}
+	if record.Reason != "capture_disabled" {
+		t.Fatalf("reason = %q", record.Reason)
+	}
+}
+
+func TestEvaluateCaptureHealthDisabledSensorStatusWithoutEnabled(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	quality := captureQualityFixture(map[string]interface{}{
+		"sensor_status": "disabled",
+		"loss_status":   "unknown",
+	})
+	delete(quality, "enabled")
+	record := evaluateCaptureHealth("agent-disabled", quality, nil, now)
+	if record.State != captureStateDisabled {
+		t.Fatalf("state = %s (%v)", record.State, record.Reasons)
+	}
+	if record.Reason != "capture_disabled" {
+		t.Fatalf("reason = %q", record.Reason)
+	}
+}

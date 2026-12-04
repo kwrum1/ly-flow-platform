@@ -120,7 +120,25 @@ func captureQualityFromCapabilities(capabilities map[string]interface{}) (map[st
 	if !ok {
 		return nil, false
 	}
-	return quality, true
+	// `enabled` is set by the traffic collector, not by capture_quality. Copy it
+	// into a shallow clone so a switched-off collector cannot be evaluated as
+	// "capture is on but packet loss is unknown". The clone also keeps the
+	// heartbeat payload unchanged for the other capability consumers.
+	enriched := make(map[string]interface{}, len(quality)+1)
+	for key, value := range quality {
+		enriched[key] = value
+	}
+	if _, present := enriched["enabled"]; !present {
+		if enabled, ok := collector["enabled"].(bool); ok {
+			enriched["enabled"] = enabled
+		}
+	}
+	if _, present := enriched["status"]; !present {
+		if status, ok := collector["status"].(string); ok && status != "" {
+			enriched["status"] = status
+		}
+	}
+	return enriched, true
 }
 
 func captureString(m map[string]interface{}, key string) string {
@@ -213,6 +231,10 @@ func evaluateCaptureHealth(agentID string, quality map[string]interface{}, previ
 	enabled := true
 	if raw, ok := quality["enabled"].(bool); ok {
 		enabled = raw
+	} else if captureString(quality, "sensor_status") == "disabled" {
+		// Older agents do not put `enabled` inside capture_quality; a disabled
+		// sensor status is still authoritative and must not become "degraded".
+		enabled = false
 	}
 
 	reasons := []string{}

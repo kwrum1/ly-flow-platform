@@ -3,6 +3,28 @@
 > 每个 Task 完成后追加一条记录：日期 / Task / 变更 / 测试 / 风险 / 回滚。
 > 更细的任务状态见 `WORKQUEUE.md`。
 
+## 2026-12-04
+
+### 采集健康：关闭的采集器不再误报 degraded（DONE）
+
+- 现象：`10.1.18.8` 的流量采集已关闭，但 `/api/v1/debug/components`
+  的 capture 汇总长期显示 `degraded/loss_unknown`，资产页也把该 Agent
+  标成采集降级。
+- 根因：`enabled` 位于 `traffic_collector` 对象，`capture_quality` 内没有；
+  `evaluateCaptureHealth` 默认 `enabled=true`，随后因 `loss_status` 不是
+  `known` 判为 degraded。
+- 修复：提取采集质量时把 collector 级 `enabled`/`status` 复制进 quality
+  的浅拷贝（不改心跳原对象）；老心跳没有 `enabled` 时，
+  `sensor_status=disabled` 同样按关闭处理。
+- 测试：`.100` 上 `go test ./server/cmd -count=1` 通过（128.8s）。
+- 真机验收（`.125`，镜像 `ly-flow/server:main-37332c1`）：
+  `/api/v1/debug/components` 中该 Agent 为
+  `state=disabled, reason=capture_disabled`，capture 汇总从 degraded 变为
+  healthy；其余容器 healthy。
+- 风险：仅改变关闭状态的展示判定，不改变采集/告警链路；回滚恢复
+  `.env.bak.capture-fix` 与上一镜像。
+- 文档：本条目。
+
 ## 2026-11-13
 
 ### 巡检：EVE 告警入库停摆修复（DONE）
