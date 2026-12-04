@@ -18,7 +18,7 @@
 - **CI**：Go、前端、Python RASP 与策略检查全部通过。
 
 > 详细验收记录见 [检测能力与主动防御验收](docs/dev/DETECTION-ACCEPTANCE-2026-10-30.md)，
-> 版本说明见 [1.0 发布说明](docs/RELEASE-1.0.md)。
+> 版本说明见 [1.2 发布说明](docs/RELEASE-1.2.md)。
 
 ### 界面预览
 
