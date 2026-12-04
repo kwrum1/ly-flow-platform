@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -29,5 +31,17 @@ func TestRunRuleCanaryDisabled(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("disabled canary slept for %s", elapsed)
+	}
+}
+
+func TestRunRuleCanaryFailsOnDegradedLiveEngine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"control_health":{"status":"degraded","reason":"cpu_budget_exceeded","restart_count":1}}`))
+	}))
+	defer server.Close()
+	t.Setenv("LYFLOW_RULE_CANARY_SECONDS", "1")
+	err := runRuleCanary(context.Background(), &Config{SecurityEngineReloadURL: server.URL + "/reload"})
+	if err == nil {
+		t.Fatal("degraded live engine passed the canary")
 	}
 }
