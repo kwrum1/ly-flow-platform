@@ -158,7 +158,7 @@ func promLabel(value string) string {
 	return value
 }
 
-func writeMetricHeader(builder *strings.Builder, name, help, typ string) {
+func appendMetricHeader(builder *strings.Builder, name, help, typ string) {
 	fmt.Fprintf(builder, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, typ)
 }
 
@@ -368,19 +368,19 @@ func metricsHandler(cfg *Config) http.HandlerFunc {
 		defer cancel()
 
 		var builder strings.Builder
-		writeMetricHeader(&builder, "lyflow_up", "LyFlow server process is up.", "gauge")
+		appendMetricHeader(&builder, "lyflow_up", "LyFlow server process is up.", "gauge")
 		fmt.Fprintf(&builder, "lyflow_up{service=\"ly-server\"} 1\n")
-		writeMetricHeader(&builder, "lyflow_process_start_time_seconds", "Unix timestamp when the server process started.", "gauge")
+		appendMetricHeader(&builder, "lyflow_process_start_time_seconds", "Unix timestamp when the server process started.", "gauge")
 		fmt.Fprintf(&builder, "lyflow_process_start_time_seconds %.0f\n", float64(processStartedAt.Unix()))
-		writeMetricHeader(&builder, "lyflow_process_goroutines", "Current goroutine count.", "gauge")
+		appendMetricHeader(&builder, "lyflow_process_goroutines", "Current goroutine count.", "gauge")
 		fmt.Fprintf(&builder, "lyflow_process_goroutines %d\n", runtime.NumGoroutine())
-		writeMetricHeader(&builder, "lyflow_http_in_flight_requests", "Current in-flight HTTP requests.", "gauge")
+		appendMetricHeader(&builder, "lyflow_http_in_flight_requests", "Current in-flight HTTP requests.", "gauge")
 		fmt.Fprintf(&builder, "lyflow_http_in_flight_requests %d\n", httpInFlight.Load())
 
-		writeHTTPMetrics(&builder)
+		appendHTTPMetrics(&builder)
 
 		checks := collectDependencyHealth(ctx, cfg)
-		writeMetricHeader(&builder, "lyflow_dependency_up", "Dependency readiness (1=reachable, 0=error).", "gauge")
+		appendMetricHeader(&builder, "lyflow_dependency_up", "Dependency readiness (1=reachable, 0=error).", "gauge")
 		names := make([]string, 0, len(checks))
 		for name := range checks {
 			names = append(names, name)
@@ -396,27 +396,27 @@ func metricsHandler(cfg *Config) http.HandlerFunc {
 
 		if consumerState != nil && consumerState.reliable != nil {
 			if accounting, err := consumerState.reliable.AccountingContext(ctx); err == nil {
-				writeMetricHeader(&builder, "lyflow_transport_received_total", "Transport messages received.", "counter")
+				appendMetricHeader(&builder, "lyflow_transport_received_total", "Transport messages received.", "counter")
 				fmt.Fprintf(&builder, "lyflow_transport_received_total %d\n", accounting.Received)
-				writeMetricHeader(&builder, "lyflow_transport_materialized_total", "Transport messages materialized.", "counter")
+				appendMetricHeader(&builder, "lyflow_transport_materialized_total", "Transport messages materialized.", "counter")
 				fmt.Fprintf(&builder, "lyflow_transport_materialized_total %d\n", accounting.Materialized)
-				writeMetricHeader(&builder, "lyflow_transport_spooled_total", "Transport messages spooled.", "counter")
+				appendMetricHeader(&builder, "lyflow_transport_spooled_total", "Transport messages spooled.", "counter")
 				fmt.Fprintf(&builder, "lyflow_transport_spooled_total %d\n", accounting.Spooled)
-				writeMetricHeader(&builder, "lyflow_transport_deadlettered_total", "Transport messages dead-lettered.", "counter")
+				appendMetricHeader(&builder, "lyflow_transport_deadlettered_total", "Transport messages dead-lettered.", "counter")
 				fmt.Fprintf(&builder, "lyflow_transport_deadlettered_total %d\n", accounting.Deadlettered)
-				writeMetricHeader(&builder, "lyflow_transport_pending", "Transport messages pending.", "gauge")
+				appendMetricHeader(&builder, "lyflow_transport_pending", "Transport messages pending.", "gauge")
 				fmt.Fprintf(&builder, "lyflow_transport_pending %d\n", accounting.Pending)
-				writeMetricHeader(&builder, "lyflow_transport_losses_total", "Transport message losses.", "counter")
+				appendMetricHeader(&builder, "lyflow_transport_losses_total", "Transport message losses.", "counter")
 				fmt.Fprintf(&builder, "lyflow_transport_losses_total %d\n", accounting.Losses)
 			}
 		}
 
 		queues, queueErr := collectQueueHealth(ctx, cfg)
 		if queueErr == nil {
-			writeMetricHeader(&builder, "lyflow_redis_stream_length", "Redis stream length.", "gauge")
-			writeMetricHeader(&builder, "lyflow_redis_stream_group_pending", "Pending entries for a Redis stream consumer group.", "gauge")
-			writeMetricHeader(&builder, "lyflow_redis_stream_group_lag_entries", "Redis-reported lag entries for a stream consumer group.", "gauge")
-			writeMetricHeader(&builder, "lyflow_redis_stream_group_lag_seconds", "Approximate wall-clock lag for a stream consumer group.", "gauge")
+			appendMetricHeader(&builder, "lyflow_redis_stream_length", "Redis stream length.", "gauge")
+			appendMetricHeader(&builder, "lyflow_redis_stream_group_pending", "Pending entries for a Redis stream consumer group.", "gauge")
+			appendMetricHeader(&builder, "lyflow_redis_stream_group_lag_entries", "Redis-reported lag entries for a stream consumer group.", "gauge")
+			appendMetricHeader(&builder, "lyflow_redis_stream_group_lag_seconds", "Approximate wall-clock lag for a stream consumer group.", "gauge")
 			for _, queue := range queues {
 				fmt.Fprintf(&builder, "lyflow_redis_stream_length{stream=\"%s\"} %d\n", promLabel(queue.Stream), queue.Length)
 				fmt.Fprintf(&builder, "lyflow_redis_stream_group_pending{stream=\"%s\",group=\"%s\"} %d\n", promLabel(queue.Stream), promLabel(queue.Group), queue.Pending)
@@ -433,24 +433,24 @@ func metricsHandler(cfg *Config) http.HandlerFunc {
 			if limits, ok := securityEngine["limits"].(map[string]interface{}); ok {
 				budget = numberValue(limits["cpu_budget_ms"])
 			}
-			writeMetricHeader(&builder, "lyflow_security_engine_info", "Last security-engine control health snapshot.", "gauge")
+			appendMetricHeader(&builder, "lyflow_security_engine_info", "Last security-engine control health snapshot.", "gauge")
 			fmt.Fprintf(&builder, "lyflow_security_engine_info{status=\"%s\",reason=\"%s\"} 1\n", promLabel(status), promLabel(reason))
-			writeMetricHeader(&builder, "lyflow_security_engine_restart_count", "Security-engine reported restart count.", "gauge")
+			appendMetricHeader(&builder, "lyflow_security_engine_restart_count", "Security-engine reported restart count.", "gauge")
 			fmt.Fprintf(&builder, "lyflow_security_engine_restart_count %.0f\n", restarts)
-			writeMetricHeader(&builder, "lyflow_security_engine_cpu_budget_ms", "Security-engine configured CPU budget.", "gauge")
+			appendMetricHeader(&builder, "lyflow_security_engine_cpu_budget_ms", "Security-engine configured CPU budget.", "gauge")
 			fmt.Fprintf(&builder, "lyflow_security_engine_cpu_budget_ms %.0f\n", budget)
 		}
 
 		if cfg != nil {
 			capture := captureDebugPayload()
-			writeMetricHeader(&builder, "lyflow_capture_agents_total", "Capture health verdicts by state.", "gauge")
+			appendMetricHeader(&builder, "lyflow_capture_agents_total", "Capture health verdicts by state.", "gauge")
 			for state, count := range capture.Counts {
 				fmt.Fprintf(&builder, "lyflow_capture_agents_total{state=\"%s\"} %d\n", promLabel(state), count)
 			}
 			freshness := rulePlatformFreshness(ctx, cfg)
 			if sources, ok := freshness.Details["sources"].([]map[string]interface{}); ok {
-				writeMetricHeader(&builder, "lyflow_rule_source_age_seconds", "Age of the last successful upstream sync per source.", "gauge")
-				writeMetricHeader(&builder, "lyflow_rule_source_fresh", "Whether the rule source is within its freshness budget.", "gauge")
+				appendMetricHeader(&builder, "lyflow_rule_source_age_seconds", "Age of the last successful upstream sync per source.", "gauge")
+				appendMetricHeader(&builder, "lyflow_rule_source_fresh", "Whether the rule source is within its freshness budget.", "gauge")
 				for _, source := range sources {
 					sourceID := stringValue(source["source_id"])
 					ageHours := numberValue(source["age_hours"])
@@ -468,10 +468,10 @@ func metricsHandler(cfg *Config) http.HandlerFunc {
 	}
 }
 
-func writeHTTPMetrics(builder *strings.Builder) {
-	writeMetricHeader(builder, "lyflow_http_requests_total", "HTTP requests by method, route and status.", "counter")
-	writeMetricHeader(builder, "lyflow_http_request_duration_seconds_sum", "Sum of HTTP request durations.", "counter")
-	writeMetricHeader(builder, "lyflow_http_request_duration_seconds_count", "Count of HTTP request durations.", "counter")
+func appendHTTPMetrics(builder *strings.Builder) {
+	appendMetricHeader(builder, "lyflow_http_requests_total", "HTTP requests by method, route and status.", "counter")
+	appendMetricHeader(builder, "lyflow_http_request_duration_seconds_sum", "Sum of HTTP request durations.", "counter")
+	appendMetricHeader(builder, "lyflow_http_request_duration_seconds_count", "Count of HTTP request durations.", "counter")
 
 	httpMetrics.Lock()
 	keys := make([]httpMetricKey, 0, len(httpMetrics.values))
