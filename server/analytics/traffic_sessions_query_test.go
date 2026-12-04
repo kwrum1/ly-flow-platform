@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -14,9 +15,12 @@ import (
 // session table, and must never issue an unbounded query.
 func TestQueryTrafficSessionsBuildsFilteredPagedQuery(t *testing.T) {
 	var queries []string
+	var queriesMu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		queriesMu.Lock()
 		queries = append(queries, string(body))
+		queriesMu.Unlock()
 		if strings.HasPrefix(string(body), "SELECT count()") {
 			_, _ = w.Write([]byte("137\n"))
 			return
@@ -60,7 +64,18 @@ func TestQueryTrafficSessionsBuildsFilteredPagedQuery(t *testing.T) {
 
 	// Every filter must reach ClickHouse, otherwise it silently returns more
 	// rows than the operator asked for.
-	selectSQL := queries[len(queries)-1]
+	queriesMu.Lock()
+	snapshot := append([]string(nil), queries...)
+	queriesMu.Unlock()
+	selectSQL := ""
+	for _, query := range snapshot {
+		if strings.HasPrefix(query, "SELECT session_uid") {
+			selectSQL = query
+		}
+	}
+	if selectSQL == "" {
+		t.Fatalf("select query not found: %v", snapshot)
+	}
 	for _, fragment := range []string{
 		"sensor = 'mirror0'",
 		"app_proto = 'http'",
@@ -196,9 +211,12 @@ func TestQueryTrafficSessionsWithoutFilters(t *testing.T) {
 // statement never runs again on an upgrade.
 func TestEnsureTrafficSessionTTLModifiesExistingTable(t *testing.T) {
 	var queries []string
+	var queriesMu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		queriesMu.Lock()
 		queries = append(queries, string(body))
+		queriesMu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
