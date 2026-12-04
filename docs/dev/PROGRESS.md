@@ -5,6 +5,47 @@
 
 ## 2026-12-04
 
+### P1 统一检索、ClickHouse 预算与默认口令（DONE）
+
+- 统一检索：
+  - 原先取 `offset+limit+200` 条再在 Go 内过滤；现在查询 `threat_events`
+    （与 `/api/v1/unified/events` 同一持久化面），时间窗、category、
+    severity、triage_status、关键字全部下推 SQL。
+  - 默认最近 7 天，支持 `start_time` / `end_time`；keyset 游标
+    `(observed_at, event_uid)`，返回 `has_more` / `next_cursor`，
+    保留 legacy `offset`。
+  - 模块映射：dpi/traffic→traffic，runtime→runtime，rasp→rasp，
+    log→log_audit；xdr/空=全部；未知模块 400。
+- ClickHouse：
+  - `lyflow_traffic_sessions` 保留 `ORDER BY session_uid` 作为
+    ReplacingMergeTree 去重键；新增时间投影 `sessions_by_time`
+    `(observed_at, session_uid)`，设置
+    `deduplicate_merge_projection_mode='rebuild'`。
+  - count/list/detail 查询增加 `max_execution_time=8`、
+    `max_memory_usage=1GB`、`max_rows_to_read=2亿`。
+  - 启动只添加投影元数据，不自动回填；新增
+    `MaterializeTrafficSessionProjection(partition)`。
+  - `.125` 已手动 materialize `202611`、`202612` 分区；`EXPLAIN` 显示
+    `ReadFromMergeTree (sessions_by_time)`。
+- 默认管理员口令：
+  - 新装/显式重置时，`DEFAULT_ADMIN_PASSWORD` 空/空白直接报错，不再回退
+    `password`；已存在 admin 的普通重启不需要该变量。
+  - 安装器改为生成随机初始密码写入 `.env`；compose 要求显式设置；
+    文档和安装提示不再打印默认口令。
+- 真机验收（`.125`，server `main-0a3a944`）：
+  - 统一检索 `total=5504`，第一页/第二页 keyset 无重叠；
+  - `severity=high` 返回 3706 条；
+  - `traffic/sessions?limit=50` 稳定 1.3–1.6s；
+  - `/healthz` `/readyz` `/metrics` 仍 200/200/200；
+  - 服务启动无 auth/ClickHouse 错误。
+- 测试：
+  - `go test ./server/cmd ./server/analytics ./server/modules/auth ./pkg/...`
+    通过。
+  - 新增检索窗口/模块/游标/SQL 下推、ClickHouse 预算/投影、默认口令
+    fail-closed 用例。
+- 回滚：`.env.bak.main-0a3a944`；ClickHouse 可 `DROP PROJECTION`，
+  口令策略恢复上一镜像。
+
 ### P0 可观测性闭环：/healthz、/readyz、/metrics（DONE）
 
 - 新增公开探针：

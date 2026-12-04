@@ -122,6 +122,9 @@
 | R6 | 采集关闭态与全关闭汇总 | DONE | `/debug/components` capture=disabled |
 | R7 | `/healthz` `/readyz` `/metrics` | DONE | `.125` 分别 200/200/200，ready=true |
 | R8 | 健康检查纳入 DB/Redis/ClickHouse/队列/引擎原因 | DONE | `/api/v1/health` dependencies 全 ok，se fresh=1 |
+| R9 | 统一检索下推 SQL + keyset | DONE | `threat_events` 5504 条，翻页无重叠 |
+| R10 | ClickHouse 查询预算 + 时间投影 | DONE | 1.3–1.6s；EXPLAIN 使用 sessions_by_time |
+| R11 | 默认管理员口令 fail-closed | DONE | 空值报错，安装器生成随机密码 |
 
 详见 `PROGRESS.md` 2026-12-04 和两份设计文档。后续 P0/P1（`/metrics`、
 health/readiness、查询下推）仍按设计文档推进。
