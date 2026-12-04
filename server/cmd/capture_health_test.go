@@ -282,6 +282,32 @@ func TestSummarizeCaptureHealthWorstStateWins(t *testing.T) {
 	}
 }
 
+func TestSummarizeCaptureHealthAllDisabledIsDisabled(t *testing.T) {
+	summary := summarizeCaptureHealth([]captureAgentHealth{
+		{AgentID: "a", State: captureStateDisabled, Reason: "capture_disabled"},
+		{AgentID: "b", State: captureStateDisabled, Reason: "capture_disabled"},
+	})
+	if summary.State != captureStateDisabled {
+		t.Fatalf("all-disabled state = %s", summary.State)
+	}
+	if summary.Reason != "capture_disabled" {
+		t.Fatalf("all-disabled reason = %q", summary.Reason)
+	}
+	if summary.Counts[captureStateDisabled] != 2 {
+		t.Fatalf("counts = %v", summary.Counts)
+	}
+}
+
+func TestSummarizeCaptureHealthActiveSensorOutranksDisabled(t *testing.T) {
+	summary := summarizeCaptureHealth([]captureAgentHealth{
+		{AgentID: "a", State: captureStateDisabled, Reason: "capture_disabled"},
+		{AgentID: "b", State: captureStateHealthy},
+	})
+	if summary.State != captureStateHealthy {
+		t.Fatalf("active sensor did not outrank disabled: %s", summary.State)
+	}
+}
+
 func TestCaptureQualityFromCapabilities(t *testing.T) {
 	capabilities := map[string]interface{}{
 		"traffic_collector": map[string]interface{}{

@@ -395,11 +395,15 @@ func summarizeCaptureHealth(records []captureAgentHealth) captureHealthSummary {
 		summary.Reason = "no_sensor_report"
 		return summary
 	}
-	worst := captureStateHealthy
+	// Start from the first record instead of assuming healthy: a fleet whose
+	// only sensors are switched off must not summarize as healthy. Disabled
+	// sensors have the lowest rank, so any active/unknown/failed sensor still
+	// wins over them.
+	worst := ""
 	worstReason := ""
 	for _, record := range records {
 		summary.Counts[record.State]++
-		if captureStateRank(record.State) > captureStateRank(worst) {
+		if worst == "" || captureStateRank(record.State) > captureStateRank(worst) {
 			worst = record.State
 			worstReason = record.Reason
 		}

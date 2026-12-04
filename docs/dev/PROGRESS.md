@@ -15,12 +15,13 @@
   `known` 判为 degraded。
 - 修复：提取采集质量时把 collector 级 `enabled`/`status` 复制进 quality
   的浅拷贝（不改心跳原对象）；老心跳没有 `enabled` 时，
-  `sensor_status=disabled` 同样按关闭处理。
+  `sensor_status=disabled` 同样按关闭处理；汇总不再默认从 healthy 起算，
+  全部采集器关闭时汇总显示 disabled，避免"唯一传感器已关闭却报 healthy"。
 - 测试：`.100` 上 `go test ./server/cmd -count=1` 通过（128.8s）。
 - 真机验收（`.125`，镜像 `ly-flow/server:main-37332c1`）：
   `/api/v1/debug/components` 中该 Agent 为
-  `state=disabled, reason=capture_disabled`，capture 汇总从 degraded 变为
-  healthy；其余容器 healthy。
+  `state=disabled, reason=capture_disabled`；汇总修复后应为 disabled；
+  其余容器 healthy。
 - 风险：仅改变关闭状态的展示判定，不改变采集/告警链路；回滚恢复
   `.env.bak.capture-fix` 与上一镜像。
 - 文档：本条目。
