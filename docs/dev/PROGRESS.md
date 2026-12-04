@@ -5,6 +5,38 @@
 
 ## 2026-12-04
 
+### 生产闭环：规则更新、采集状态与安全引擎预算（DONE）
+
+- 规则调度：从“进程启动 2 分钟后 + 每 24h”改为锚定
+  `Asia/Shanghai 02:00`，加 0–10 分钟 jitter；启动 10 分钟内不跑。
+  `.125` 重启后日志显示下一次为 `2026-12-05T02:05:50+08:00`，未在启动后
+  2 分钟触发同步。
+- 新鲜度：改为按 `updatable && !bundled && !restricted` 源逐源计算；
+  排除 `catalog-%` 占位行，避免重启时用 catalog 时间伪装 fresh。
+- PT Research：`rules.ptsecurity.com` 已 308 到 `ptrules.com` 且证书/403
+  不可用；默认 allowlist 增加 `ptrules.com`，catalog 固定到可用的 GitHub
+  镜像。`.125` 手动同步成功：137 条转换、bundle
+  `064d3b00...`、引擎 reload 成功，freshness 从 degraded 变为 ok。
+- 安全引擎：`ReclaimUntil` 在批次间检查预算，预算用尽时降级 + 可中断
+  yield，不再返回 fatal 导致 supervisor 重启；已处理完的 batch 才让出。
+- 采集状态：关闭的采集器显示 `disabled`，全部关闭时汇总为 `disabled`。
+- 测试：
+  - `.100` 上 `go test ./server/cmd -count=1` 通过（121.2s）。
+  - `go test ./security-engine/... ./pkg/... -count=1` 通过。
+  - 新增调度、逐源新鲜度、PT 跳转域名、ReclaimUntil 早停、采集关闭态用例。
+- 真机部署（`.125`）：
+  - server `ly-flow/server:main-46d3548`，engine
+    `ly-flow/security-engine:main-6c97dc5`；
+  - `/api/v1/health` healthy，transport losses=0；
+  - `/api/v1/debug/components` 全部 ok；capture `disabled`；
+  - `rule_platform.freshness` ok，PT `last_sync_at=2026-12-04T09:55:18Z`；
+  - security-engine `restart_count=0`。
+- 回滚：`.env.bak.main-6c97dc5`、`.env.bak.main-13002b6`、
+  `.env.bak.main-8088a4d`、`.env.bak.main-46d3548`；规则回滚使用
+  lifecycle active manifest。
+- 文档：`docs/dev/DESIGN-UPDATE-NOISE-2026-12-04.md`、
+  `docs/dev/DESIGN-RELIABILITY-PERFORMANCE-2026-12-04.md`。
+
 ### 采集健康：关闭的采集器不再误报 degraded（DONE）
 
 - 现象：`10.1.18.8` 的流量采集已关闭，但 `/api/v1/debug/components`
