@@ -120,6 +120,8 @@
 | R4 | PT Research 可用源与跳转域名 | DONE | 137 条转换，bundle 激活，freshness ok |
 | R5 | 安全引擎 CPU 预算让出，不重启 | DONE | engine `restart_count=0`，预算用尽只降级 |
 | R6 | 采集关闭态与全关闭汇总 | DONE | `/debug/components` capture=disabled |
+| R7 | `/healthz` `/readyz` `/metrics` | DONE | `.125` 分别 200/200/200，ready=true |
+| R8 | 健康检查纳入 DB/Redis/ClickHouse/队列/引擎原因 | DONE | `/api/v1/health` dependencies 全 ok，se fresh=1 |
 
 详见 `PROGRESS.md` 2026-12-04 和两份设计文档。后续 P0/P1（`/metrics`、
 health/readiness、查询下推）仍按设计文档推进。
