@@ -975,7 +975,8 @@
         "decodeTelemetry",
         "emitAlert",
         "outputStream",
-        "process"
+        "process",
+        "yield"
       ],
       "roles": [
         "adapter"
@@ -1918,6 +1919,7 @@
         "mapValue",
         "mergeCompiledRuntimeRules",
         "nextModSecurityToken",
+        "nextRuleSyncDelay",
         "normalizeLocalCompiledCategory",
         "normalizeRulePlatformRule",
         "openRASPRuleForAlgorithm",
@@ -1948,7 +1950,9 @@
         "rulePlatformSyncHandler",
         "rulePlatformSyncStatus",
         "rulePlatformVersionsHandler",
+        "ruleSourceFreshnessState",
         "ruleSyncJobViewLocked",
+        "ruleSyncLocation",
         "runRulePlatformSyncAll",
         "runtimeConditionValid",
         "severityFromCRS",
@@ -3534,7 +3538,8 @@
         "decodeTelemetry",
         "emitAlert",
         "outputStream",
-        "process"
+        "process",
+        "yield"
       ],
       "roles": [
         "consumer"
@@ -4327,6 +4332,7 @@
         "mapValue",
         "mergeCompiledRuntimeRules",
         "nextModSecurityToken",
+        "nextRuleSyncDelay",
         "normalizeLocalCompiledCategory",
         "normalizeRulePlatformRule",
         "openRASPRuleForAlgorithm",
@@ -4357,7 +4363,9 @@
         "rulePlatformSyncHandler",
         "rulePlatformSyncStatus",
         "rulePlatformVersionsHandler",
+        "ruleSourceFreshnessState",
         "ruleSyncJobViewLocked",
+        "ruleSyncLocation",
         "runRulePlatformSyncAll",
         "runtimeConditionValid",
         "severityFromCRS",
@@ -6535,7 +6543,8 @@
         "decodeTelemetry",
         "emitAlert",
         "outputStream",
-        "process"
+        "process",
+        "yield"
       ],
       "roles": [
         "producer"
@@ -8323,7 +8332,8 @@
         "decodeTelemetry",
         "emitAlert",
         "outputStream",
-        "process"
+        "process",
+        "yield"
       ],
       "roles": [
         "stream"
