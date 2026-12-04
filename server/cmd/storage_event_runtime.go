@@ -63,6 +63,15 @@ func newProductionStorageEventRuntime(ctx context.Context, postgres *pgxpool.Poo
 	}, nil
 }
 
+// PingClickHouse probes the same client used by the event storage path so
+// readiness reports the actual query endpoint, not a separately configured one.
+func (runtime *StorageEventRuntime) PingClickHouse(ctx context.Context) error {
+	if runtime == nil || runtime.clickhouse == nil {
+		return fmt.Errorf("ClickHouse event storage unavailable")
+	}
+	return runtime.clickhouse.Ping(ctx)
+}
+
 func (runtime *StorageEventRuntime) WriteCanonical(ctx context.Context, event contracts.CanonicalSecurityEvent) error {
 	payload, err := contracts.MarshalCanonical(event)
 	if err != nil {

@@ -55,3 +55,16 @@ func TestGeneratedInventoryIncludesAllRequiredKindsAndActiveBlockers(t *testing.
 		}
 	}
 }
+
+func TestHasFunctionPrefixIgnoresHTTPResponseWriterMethods(t *testing.T) {
+	wrapper := []string{"Write", "WriteHeader", "Status", "Hijack", "Flush"}
+	if hasFunctionPrefix(wrapper, "write") {
+		t.Fatal("a complete http.ResponseWriter wrapper must not be a producer")
+	}
+	if !hasFunctionPrefix([]string{"Write"}, "write") {
+		t.Fatal("a lone Write method must keep its producer meaning")
+	}
+	if !hasFunctionPrefix([]string{"writeRuleSnapshot"}, "write") {
+		t.Fatal("a real write-prefixed function must still be a producer candidate")
+	}
+}

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "registry": {
-    "mounted_path_count": 141,
-    "sorted_path_sha256": "032aaaf9e5215fb384bd8eea76cff623ac4844c0c3ffb56a04a4bca0a6cec731"
+    "mounted_path_count": 144,
+    "sorted_path_sha256": "fb8ab95e884d2a52a49643122bc7842d8c657b1bc4399a77ec11d0fcd15839d5"
   },
   "roles": [
     "admin",
@@ -6542,6 +6542,99 @@
         }
       ],
       "disposition": "agent-only"
+    },
+    {
+      "path": "/healthz",
+      "auth_mode": "public",
+      "operations": [
+        {
+          "method": "GET",
+          "allowed_roles": [],
+          "valid_fixture": {
+            "method": "GET",
+            "path": "/healthz",
+            "body": null,
+            "expected_statuses": [
+              200
+            ]
+          },
+          "invalid_fixture": {
+            "method": "POST",
+            "path": "/healthz",
+            "body": null,
+            "expected_statuses": [
+              405
+            ]
+          },
+          "mutation": false,
+          "readback": "not-applicable",
+          "persistence": "none"
+        }
+      ],
+      "disposition": "api-only",
+      "notes": "Liveness probe; does not check dependencies."
+    },
+    {
+      "path": "/readyz",
+      "auth_mode": "public",
+      "operations": [
+        {
+          "method": "GET",
+          "allowed_roles": [],
+          "valid_fixture": {
+            "method": "GET",
+            "path": "/readyz",
+            "body": null,
+            "expected_statuses": [
+              200
+            ]
+          },
+          "invalid_fixture": {
+            "method": "POST",
+            "path": "/readyz",
+            "body": null,
+            "expected_statuses": [
+              405
+            ]
+          },
+          "mutation": false,
+          "readback": "not-applicable",
+          "persistence": "none"
+        }
+      ],
+      "disposition": "api-only",
+      "notes": "Readiness probe for dependencies and queue lag."
+    },
+    {
+      "path": "/metrics",
+      "auth_mode": "public",
+      "operations": [
+        {
+          "method": "GET",
+          "allowed_roles": [],
+          "valid_fixture": {
+            "method": "GET",
+            "path": "/metrics",
+            "body": null,
+            "expected_statuses": [
+              200
+            ]
+          },
+          "invalid_fixture": {
+            "method": "POST",
+            "path": "/metrics",
+            "body": null,
+            "expected_statuses": [
+              405
+            ]
+          },
+          "mutation": false,
+          "readback": "not-applicable",
+          "persistence": "none"
+        }
+      ],
+      "disposition": "api-only",
+      "notes": "Prometheus exposition; optional LYFLOW_METRICS_TOKEN bearer protection."
     }
   ],
   "expected_red_gaps": [

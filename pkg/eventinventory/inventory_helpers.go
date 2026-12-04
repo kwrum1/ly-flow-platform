@@ -31,7 +31,21 @@ func isStreamName(value string) bool {
 }
 
 func hasFunctionPrefix(functions []string, prefixes ...string) bool {
+	// A complete http.ResponseWriter wrapper has Write/WriteHeader/Status/
+	// Hijack/Flush. Those method names are transport concerns, not evidence
+	// that the file produces domain events. A lone Write method keeps its
+	// producer meaning (e.g. StorageMigration.Write).
+	wrapperMethods := map[string]bool{}
 	for _, function := range functions {
+		wrapperMethods[function] = true
+	}
+	httpResponseWriter := wrapperMethods["Write"] && wrapperMethods["WriteHeader"] &&
+		wrapperMethods["Status"] && wrapperMethods["Hijack"] && wrapperMethods["Flush"]
+
+	for _, function := range functions {
+		if httpResponseWriter && (function == "Write" || function == "WriteHeader") {
+			continue
+		}
 		lower := strings.ToLower(function)
 		for _, prefix := range prefixes {
 			if strings.HasPrefix(lower, prefix) {

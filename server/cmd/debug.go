@@ -205,6 +205,16 @@ func checkTable(ctx context.Context, cfg *Config, table string) componentStatus 
 	return componentStatus{Status: "ok", Message: table + " table exists", Details: map[string]interface{}{"table": regclass}}
 }
 
+func checkClickHouse(ctx context.Context, cfg *Config) componentStatus {
+	if cfg == nil || cfg.EventStorage == nil {
+		return componentStatus{Status: "error", Message: "ClickHouse event storage unavailable", Remediation: "check EVENT storage initialization and CLICKHOUSE_* environment"}
+	}
+	if err := cfg.EventStorage.PingClickHouse(ctx); err != nil {
+		return componentStatus{Status: "error", Message: err.Error(), Remediation: "verify clickhouse container health, credentials and HTTP endpoint"}
+	}
+	return componentStatus{Status: "ok", Message: "ClickHouse reachable"}
+}
+
 func checkRedis(ctx context.Context, cfg *Config) componentStatus {
 	if cfg == nil || cfg.Redis == nil {
 		return componentStatus{Status: "error", Message: "Redis client unavailable", Remediation: "check REDIS_ADDR and server startup logs"}

@@ -6,6 +6,9 @@ var ArchitectureRouteSnapshot = buildRouteRegistry()
 
 func buildRouteRegistry() []RouteSpec {
 	public := map[string]bool{
+		"/healthz":                              true,
+		"/readyz":                               true,
+		"/metrics":                              true,
 		"/api/v1/health":                        true,
 		"/api/v1/auth/login":                    true,
 		"/api/v1/agent/install.sh":              true,
@@ -66,7 +69,7 @@ func buildRouteRegistry() []RouteSpec {
 		"/api/v2/ingest/events":         true,
 	}
 	paths := []string{
-		"/", "/api/v1/health", "/api/v1/public/situation/global", "/api/v1/stats",
+		"/", "/healthz", "/readyz", "/metrics", "/api/v1/health", "/api/v1/public/situation/global", "/api/v1/stats",
 		"/api/v1/admin/incident-lifecycle/checkpoint",
 		"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/bootstrap-token", "/api/v1/auth/logout",
 		"/api/v1/auth/profile", "/api/v1/auth/change-password", "/api/v1/auth/users", "/api/v1/auth/users/password", "/api/v1/auth/users/",
