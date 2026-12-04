@@ -99,7 +99,7 @@ sudo bash scripts/install-docker-bundle.sh
 
 安装器会校验主机架构、导入镜像、生成本机 `.env` 并启动正式 Compose 栈。安装完成后访问 `https://<服务器IP>/`；HTTP 80 自动跳转到 HTTPS 443。
 
-首次登录账号固定为 `admin`。初始密码由安装时的 `DEFAULT_ADMIN_PASSWORD` 决定，未显式设置时为 `password`；首次登录必须修改密码。生产环境请在安装前设置强密码，不要把密码写入仓库或文档：
+首次登录账号固定为 `admin`。初始密码由安装时的 `DEFAULT_ADMIN_PASSWORD` 决定；未显式设置时安装器会生成随机密码并写入本机 `.env`。首次登录必须修改密码。生产环境建议在安装前显式设置强密码，不要把密码写入仓库或文档：
 
 ```bash
 export DEFAULT_ADMIN_PASSWORD='请替换为强密码'

@@ -34,7 +34,7 @@ REDIS_PASSWORD=${REDIS_PASSWORD:-lyflow-redis-$(openssl rand -hex 12)}
 CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-lyflow-clickhouse-$(openssl rand -hex 12)}
 JWT_SECRET=${JWT_SECRET:-$(openssl rand -hex 32)}
 SECURITY_ENGINE_CONTROL_TOKEN=${SECURITY_ENGINE_CONTROL_TOKEN:-$(openssl rand -hex 24)}
-DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD:-password}
+DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD:-lyflow-admin-$(openssl rand -hex 12)}
 LYFLOW_FORCE_FIRST_LOGIN_PASSWORD_CHANGE=true
 MANAGEMENT_INTERFACE=${management:-ens33}
 LOCAL_MIRROR_INTERFACE=${mirror:-}
@@ -92,4 +92,4 @@ if [ "$running" != "$expected" ]; then
 fi
 docker compose ps
 echo "LyFlow started: https://$(hostname -I | awk '{print $1}')/"
-echo "First login: admin / password (forced password change)"
+echo "First login: admin / <DEFAULT_ADMIN_PASSWORD from .env> (forced password change)"

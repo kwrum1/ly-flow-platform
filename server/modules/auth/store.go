@@ -231,17 +231,28 @@ func (s *SessionStore) CleanExpiredSessions(ctx context.Context) error {
 	return err
 }
 
+// defaultAdminPassword returns the configured initial password. There is no
+// fallback value: an empty environment variable must fail closed instead of
+// creating admin/password on a fresh installation.
+func defaultAdminPassword() (string, error) {
+	password := strings.TrimSpace(os.Getenv("DEFAULT_ADMIN_PASSWORD"))
+	if password == "" {
+		return "", errors.New("DEFAULT_ADMIN_PASSWORD must be set for the initial admin account")
+	}
+	return password, nil
+}
+
 // InitDefaultAdmin 创建默认管理员账号（仅在不存在时创建）
 func InitDefaultAdmin(store *PostgresStore, authService *Service) error {
 	ctx := context.Background()
-	password := strings.TrimSpace(os.Getenv("DEFAULT_ADMIN_PASSWORD"))
-	if password == "" {
-		password = "password"
-	}
 
 	existing, err := store.GetUserByUsername(ctx, "admin")
 	if err == nil {
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("LYFLOW_RESET_ADMIN_PASSWORD")), "true") {
+			password, passwordErr := defaultAdminPassword()
+			if passwordErr != nil {
+				return passwordErr
+			}
 			hash, hashErr := authService.HashPassword(password)
 			if hashErr != nil {
 				return hashErr
@@ -262,6 +273,10 @@ func InitDefaultAdmin(store *PostgresStore, authService *Service) error {
 		return err
 	}
 
+	password, err := defaultAdminPassword()
+	if err != nil {
+		return err
+	}
 	hash, err := authService.HashPassword(password)
 	if err != nil {
 		return err
