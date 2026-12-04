@@ -50,11 +50,11 @@ func TestArchitectureRouteSnapshot_characterizesCurrentCountAndRoles(t *testing.
 	}
 
 	// Then
-	if len(ArchitectureRouteSnapshot) != 141 {
-		t.Fatalf("route snapshot count=%d, want 141", len(ArchitectureRouteSnapshot))
+	if len(ArchitectureRouteSnapshot) != 144 {
+		t.Fatalf("route snapshot count=%d, want 144", len(ArchitectureRouteSnapshot))
 	}
 	want := map[string]int{
-		"public":           15,
+		"public":           18,
 		"agent_credential": 11,
 		"loopback":         1,
 		"admin_only":       28,
@@ -145,6 +145,7 @@ func TestRouteRegistryDenyByDefaultAndEnforcesRoles(t *testing.T) {
 
 func TestArchitectureRouteSnapshotMarksPublicAndProtectedRoutes(t *testing.T) {
 	publicRoutePaths := map[string]bool{
+		"/healthz": true, "/readyz": true, "/metrics": true,
 		"/api/v1/health": true, "/api/v1/auth/login": true,
 		"/api/v1/agent/install.sh": true, "/api/v1/agent/uninstall.sh": true,
 		"/api/v1/agent/download": true, "/api/v1/agent/rasp/policy-root": true, "/api/v1/agent/rasp/probe/python": true,
@@ -203,8 +204,8 @@ func TestArchitectureRouteSnapshotMarksPublicAndProtectedRoutes(t *testing.T) {
 			t.Fatalf("protected route has no roles: %s", route.Path)
 		}
 	}
-	if publicCount != 15 {
-		t.Fatalf("public route count=%d, want 15", publicCount)
+	if publicCount != 18 {
+		t.Fatalf("public route count=%d, want 18", publicCount)
 	}
 }
 

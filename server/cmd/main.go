@@ -300,6 +300,9 @@ func toBool(s string) bool {
 // newHTTPServer builds the API server with slow-header protection and an idle
 // timeout on top of the existing read/write budgets.
 func newHTTPServer(port int, handler http.Handler, middleware *auth.Middleware) *http.Server {
+	if handler != nil {
+		handler = metricsMiddleware(handler)
+	}
 	return &http.Server{
 		Addr:              fmt.Sprintf(":%d", port),
 		Handler:           SecurityHeaders(EnforceRoutePolicy(handler, middleware)),
@@ -404,6 +407,9 @@ func main() {
 
 	// 路由
 	mux.HandleFunc("/", rootHandler)
+	mux.HandleFunc("/healthz", healthzHandler())
+	mux.HandleFunc("/readyz", readyzHandler(cfg))
+	mux.HandleFunc("/metrics", metricsHandler(cfg))
 	mux.HandleFunc("/api/v1/health", healthHandler(cfg))
 	mux.HandleFunc("/api/v1/public/situation/global", publicGlobalSituationHandler(cfg))
 	mux.HandleFunc("/api/v1/stats", statsHandler(cfg))
@@ -645,16 +651,43 @@ func rootHandler(w http.ResponseWriter, r *http.Request) {
 func healthHandler(cfg *Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
 		response := map[string]interface{}{
 			"status":    "healthy",
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
 			"service":   "ly-server",
 		}
 		if consumerState != nil && consumerState.reliable != nil {
-			if accounting, err := consumerState.reliable.AccountingContext(r.Context()); err == nil {
+			if accounting, err := consumerState.reliable.AccountingContext(ctx); err == nil {
 				response["transport"] = accounting
 				response["transport_metrics"] = accounting.Metrics()
 			}
+		}
+		dependencies := collectDependencyHealth(ctx, cfg)
+		response["dependencies"] = dependencies
+		if queues, err := collectQueueHealth(ctx, cfg); err == nil {
+			response["queues"] = queues
+		}
+		securityEngine, _ := readSecurityEngineHealth(ctx, cfg)
+		if securityEngine != nil {
+			response["security_engine"] = securityEngine
+		}
+		if cfg != nil {
+			capture := captureDebugPayload()
+			response["capture"] = capture
+			response["version"] = buildVersionInfo()
+			if capture.State == captureStateDegraded || capture.State == captureStatePartial || capture.State == captureStateFailed {
+				response["status"] = "degraded"
+			}
+		}
+		for _, check := range dependencies {
+			if check.Status != "ok" {
+				response["status"] = "degraded"
+			}
+		}
+		if status := stringValue(securityEngine["status"]); status != "" && status != "healthy" {
+			response["status"] = "degraded"
 		}
 		if cfg != nil && cfg.XDRGraph != nil {
 			xdrHealth := cfg.XDRGraph.Health()

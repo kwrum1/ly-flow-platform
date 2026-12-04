@@ -93,6 +93,19 @@ func (client *HTTPClickHouse) Exec(ctx context.Context, query string) ([]byte, e
 	return client.execute(ctx, query)
 }
 
+// Ping verifies the HTTP endpoint is reachable and authenticated. It is kept
+// deliberately small so readiness checks have a bounded cost.
+func (client *HTTPClickHouse) Ping(ctx context.Context) error {
+	body, err := client.execute(ctx, "SELECT 1")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(body)) != "1" {
+		return fmt.Errorf("unexpected ClickHouse ping response: %q", strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
 func (client *HTTPClickHouse) Insert(ctx context.Context, event EventRecord) error {
 	row := clickHouseEventRow{
 		EventUID: event.ID, Version: event.Version, Timestamp: event.Timestamp.UTC().Format("2006-01-02 15:04:05.000"),
