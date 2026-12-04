@@ -9014,70 +9014,36 @@ func unifiedSearchHandler(cfg *Config) http.HandlerFunc {
 			return
 		}
 
-		var req struct {
-			Module   string `json:"module"`
-			Severity string `json:"severity"`
-			Status   string `json:"status"`
-			Query    string `json:"query"`
-			Limit    int    `json:"limit"`
-			Offset   int    `json:"offset"`
-		}
+		var req unifiedSearchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "Invalid JSON", http.StatusBadRequest)
 			return
 		}
-		if req.Limit <= 0 {
-			req.Limit = 50
+		filter, err := buildUnifiedSearchFilter(req, time.Now().UTC())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-		if req.Offset < 0 {
-			req.Offset = 0
-		}
-
-		events, _, err := loadXDREvents(cfg, req.Offset+req.Limit+200, 0)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		page, err := searchUnifiedEvents(ctx, cfg, filter)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]interface{}{"code": 1, "message": err.Error()})
 			return
 		}
-
-		filtered := make([]map[string]interface{}, 0, len(events))
-		for _, e := range events {
-			item := mapUnifiedEventFromXDR(e)
-			if req.Module != "" && !strings.EqualFold(xdrPickString(item, "module"), req.Module) {
-				continue
-			}
-			if req.Severity != "" && !strings.EqualFold(xdrPickString(item, "severity"), req.Severity) {
-				continue
-			}
-			if req.Status != "" && !strings.EqualFold(xdrPickString(item, "status"), req.Status) {
-				continue
-			}
-			if req.Query != "" {
-				hay := strings.ToLower(xdrPickString(item, "message") + " " + xdrPickString(item, "event_type") + " " + xdrPickString(item, "rule_name"))
-				if !strings.Contains(hay, strings.ToLower(req.Query)) {
-					continue
-				}
-			}
-			filtered = append(filtered, item)
-		}
-
-		total := len(filtered)
-		if req.Offset > total {
-			req.Offset = total
-		}
-		end := req.Offset + req.Limit
-		if end > total {
-			end = total
-		}
-
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"code":    0,
 			"message": "success",
 			"data": map[string]interface{}{
-				"items":  filtered[req.Offset:end],
-				"total":  total,
-				"limit":  req.Limit,
-				"offset": req.Offset,
+				"items":        page.Items,
+				"total":        page.Total,
+				"limit":        page.Limit,
+				"offset":       page.Offset,
+				"has_more":     page.HasMore,
+				"next_cursor":  page.NextCursor,
+				"window_start": filter.Start.Format(time.RFC3339),
+				"window_end":   filter.End.Format(time.RFC3339),
 			},
 		})
 	}
