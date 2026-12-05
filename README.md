@@ -1,21 +1,26 @@
 # 流影 LyFlow XDR 安全态势感知平台
 
-流影 LyFlow 1.0 是面向单机安全设备和中小型安全运营场景的一体化 XDR 平台。服务端通过镜像口分析南北向流量，外部 Linux 主机通过无容器 Agent 上报运行时、日志、RASP、YARA 和网络遥测；平台统一完成存储、检测、ATT&CK 关联、Incident 处置和可视化。
+流影 LyFlow 1.2 是面向单机安全设备和中小型安全运营场景的一体化 XDR 平台。服务端通过镜像口分析南北向流量，外部 Linux 主机通过无容器 Agent 上报运行时、日志、RASP、YARA 和网络遥测；平台统一完成存储、检测、ATT&CK 关联、Incident 处置和可视化。
 
-## 1.0 正式版（2026-10-31）
+## 1.2 正式版（2026-12-05）
 
-- **检测能力**：Suricata 传感器加载 ET Open 全量签名（约 3.8 万条）+ 自写规则，
-  流量转换规则 182 条、lyprobe 6 条进入 flow 引擎，两套引擎职责分离；
-- **检测面**：流量、主机运行时、应用 RASP、YARA 四类，阻断以端侧证据为准；
-- **降噪**：ET INFO/POLICY/HUNTING/DNS 启发式等低价值家族默认剔除，
-  转换规则有保真门禁，历史误报规则已退役且不会随同步回归；
-- **规则更新**：ET Open 每日 03:30 自动刷新（失败保留旧库），
-  flow 引擎规则支持定时同步、版本化与热加载；
-- **主动防御**：RASP 请求级拦截实测 SQLi / XSS / 路径穿越返回 403，正常请求 200；
-  defense 支持 dry-run → active → stop/expire 回 monitor；
-- **数据保留**：原始 EVE 48 小时、traffic_sessions 3 天、threat_events 30 天；
-- **Agent**：Linux AMD64/ARM64，二进制/配置/策略签名校验开启；
-- **CI**：Go、前端、Python RASP 与策略检查全部通过。
+- **可观测性**：新增 `/healthz`、`/readyz`、`/metrics`；`/api/v1/health`
+  纳入 PostgreSQL、Redis、ClickHouse、队列 lag、采集状态和安全引擎健康；
+- **统一检索**：`threat_events` 下推 SQL + keyset 分页，默认 7 天，
+  支持 traffic/runtime/rasp/log，翻页不重复、不丢历史；
+- **ClickHouse**：会话查询预算 6s/1GB/2 亿行，count 与分页并发；
+  新增 `sessions_by_time` 时间投影，保留 `session_uid` 去重键；
+- **检测能力**：Suricata 全量 ET Open + 自写规则，流量、运行时、RASP、
+  YARA 四类检测面，阻断以端侧证据为准；
+- **降噪**：ET INFO/POLICY/HUNTING/DNS 等低价值家族默认剔除，转换规则有
+  保真门禁，历史误报规则退役后不会随同步回归；
+- **规则更新**：每日 02:00 Asia/Shanghai 自动同步 + jitter，按源计算新鲜度；
+  PT Research 使用可用镜像；规则激活带 10s canary 和失败回滚；
+- **安全**：默认管理员口令 fail-closed，安装器生成随机初始密码；
+  Agent 二进制/配置/策略签名校验开启；
+- **数据保留**：原始 EVE 48 小时、traffic_sessions 30 天 TTL、
+  threat_events 30 天；
+- **CI**：GitHub/Gitea 双端 Go、前端、RASP、策略和 Suricata replay 检查通过。
 
 > 详细验收记录见 [检测能力与主动防御验收](docs/dev/DETECTION-ACCEPTANCE-2026-10-30.md)，
 > 版本说明见 [1.2 发布说明](docs/RELEASE-1.2.md)。
@@ -136,7 +141,7 @@ Agent 安装、卸载和命令由控制台“平台设置 → 安装配置”提
 ## 正式发布与 CI
 
 - CI：`.github/workflows/ci.yml`，执行 Go、前端、Python 规则/探针测试和构建检查；
-- Release：`.github/workflows/release.yml`，每月 1 日和 16 日自动构建 AMD64/ARM64 服务端包，也支持手动触发；
+- Release：`.github/workflows/release.yml`，每日 02:00 Asia/Shanghai 自动构建 AMD64/ARM64 服务端包，03:30 Gitea 镜像最新资产，也支持手动触发；
 - 每次构建从公网重新获取规则源，不使用跨运行缓存；
 - 发布标签固定为 `latest-server`，只保留最新正式包。
 
