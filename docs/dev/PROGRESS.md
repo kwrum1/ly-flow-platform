@@ -3,6 +3,40 @@
 > 每个 Task 完成后追加一条记录：日期 / Task / 变更 / 测试 / 风险 / 回滚。
 > 更细的任务状态见 `WORKQUEUE.md`。
 
+## 2026-12-11
+
+### 深度巡检 P0–P2 收口（DONE）
+
+- ClickHouse 系统日志：
+  - `text_log` 1.4B 行 / 47.8 GiB、`processors_profile_log` 18 GiB、
+    `query_log` 12.6 GiB、`part_log` 11.6 GiB、`trace_log` 8.4 GiB；
+  - 已 truncate 历史系统日志，体积从 ~112 GiB 降到 13 GiB；
+  - 设置 `text_log` level=warning，系统日志 TTL 7/30 天；
+  - `deploy/clickhouse/config.d/lyflow-logs.xml` 已加入 compose 挂载和离线包。
+- 主机：
+  - 磁盘 134G → 38G（4%）；
+  - `traffic/sessions?limit=50` 热请求恢复到 1.3–1.4s；
+  - `lyflow-eve-rotate.service` 改用独立 logrotate state，修复每日
+    `state file already locked`。
+- 保留：
+  - 手动删除 `traffic_sessions` 过期 2,818 行；
+  - 手动删除 `agent_ingestion_audit` 30 天前 1,521,184 行；
+  - 代码新增 audit 30 天保留，traffic/audit 批次超时 30s。
+- 备份：
+  - PostgreSQL `pg_dump -Fc` 203 MB，sha256
+    `1e1c3c12...`；
+  - ClickHouse 冷备 4.1 GB，sha256
+    `7cae4d0d...`；
+  - 文件在 `/opt/lyflow-backup`。
+- P2：
+  - 删除 911 MB 历史 FP 备份表；
+  - `docker image prune` 回收 596 MB；
+  - 删除 `events:xdr` 无消费者的 `server-workers` group（保留
+    `xdr-processor`，lag=0）。
+- CI：新增 inventory 生成修复，Gitea/GitHub fast-checks 通过。
+- 剩余：Suricata 仍有 7 条 duplicate sticky-buffer warning，规则可加载、
+  0 failed，属于规则质量项。
+
 ## 2026-12-04
 
 ### 生产加固：会话 fallback 超时 + 规则激活 canary（DONE）
