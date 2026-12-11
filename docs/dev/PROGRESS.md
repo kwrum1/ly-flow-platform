@@ -25,8 +25,9 @@
 - 备份：
   - PostgreSQL `pg_dump -Fc` 203 MB，sha256
     `1e1c3c12...`；
-  - ClickHouse 冷备 4.1 GB，sha256
-    `7cae4d0d...`；
+  - ClickHouse 在线 `BACKUP DATABASE lyflow TO Disk('backup','lyflow-20261211')`
+    完成：10.6 GB / 2,324 files，状态 `BACKUP_CREATED`；
+  - 新增 `/backup` backup disk 和 `backups.allowed_disk=backup` 配置；
   - 文件在 `/opt/lyflow-backup`。
 - P2：
   - 删除 911 MB 历史 FP 备份表；
