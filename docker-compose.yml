@@ -81,6 +81,7 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - ./deploy/clickhouse/config.d:/etc/clickhouse-server/config.d:ro
+      - /opt/lyflow-backup:/backup
     ports:
       - 127.0.0.1:${CLICKHOUSE_HTTP_BIND_PORT:-8123}:8123
       - 127.0.0.1:${CLICKHOUSE_NATIVE_BIND_PORT:-9000}:9000

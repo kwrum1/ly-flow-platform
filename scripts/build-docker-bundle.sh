@@ -32,7 +32,7 @@ done
 
 cp docker-compose.yml scripts/init-db.sql "$tmp/ly-flow-platform/"
 mkdir -p "$tmp/ly-flow-platform/deploy/clickhouse/config.d"
-cp deploy/clickhouse/config.d/lyflow-logs.xml "$tmp/ly-flow-platform/deploy/clickhouse/config.d/"
+cp deploy/clickhouse/config.d/*.xml "$tmp/ly-flow-platform/deploy/clickhouse/config.d/"
 cp -a rules "$tmp/ly-flow-platform/rules"
 if [ -d .sisyphus ]; then
   cp -a .sisyphus "$tmp/ly-flow-platform/.sisyphus"
