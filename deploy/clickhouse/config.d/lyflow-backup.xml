@@ -1,0 +1,14 @@
+<clickhouse>
+    <!-- Operator backup target. /opt/lyflow-backup is mounted at /backup. -->
+    <storage_configuration>
+        <disks>
+            <backup>
+                <type>local</type>
+                <path>/backup/</path>
+            </backup>
+        </disks>
+    </storage_configuration>
+    <backups>
+        <allowed_disk>backup</allowed_disk>
+    </backups>
+</clickhouse>
