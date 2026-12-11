@@ -128,6 +128,12 @@
 | R12 | 会话 fallback 请求超时 | DONE | 8s context，CH 6s，冷请求 1.14–1.32s |
 | R13 | 规则激活 canary/自动回滚 | DONE | PT 同步 15.7s（含 10s canary），engine 健康 |
 | R14 | ClickHouse COUNT/SELECT 并发 | DONE | PR #42，冷请求 p99 < 2s |
+| R15 | ClickHouse 系统日志 TTL/truncate | DONE | 112G → 13G，热请求 1.3–1.4s |
+| R16 | logrotate 状态锁冲突 | DONE | 独立 state，systemctl 启动成功 |
+| R17 | PG/CH 备份 | DONE | 203MB dump + 4.1GB CH tgz |
+| R18 | traffic/audit 保留 | DONE | 手动清理 + 30d audit 代码 |
+| R19 | 历史备份表/旧镜像 | DONE | -911MB / -596MB |
+| R20 | events:xdr 无效 group | DONE | 删除 server-workers，xdr-processor lag 0 |
 
 详见 `PROGRESS.md` 2026-12-04 和两份设计文档。后续 P0/P1（`/metrics`、
 health/readiness、查询下推）仍按设计文档推进。
