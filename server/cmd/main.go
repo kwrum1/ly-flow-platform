@@ -8848,6 +8848,7 @@ func runLogRetention(cfg *Config) {
 	cleanupRedisStreams(cfg, redisCutoff)
 	cleanupPostgresEvents(cfg, cutoff)
 	cleanupTrafficSessions(cfg)
+	cleanupAgentIngestionAudit(cfg)
 	log.Printf("日志保留策略完成: retention_days=%d redis_stream_retention_hours=%d effective_cleanup_days=%d cutoff=%s disk_usage=%.1f%%", retentionDays, redisRetentionHours, cleanupDays, cutoff.Format(time.RFC3339), usage)
 }
 
@@ -8985,7 +8986,7 @@ func cleanupTrafficSessions(cfg *Config) {
 		cutoff:       cutoff,
 		batchSize:    retentionDeleteBatchSize,
 		maxBatches:   retentionDeleteMaxBatches,
-		batchTimeout: retentionDeleteBatchTimeout,
+		batchTimeout: 30 * time.Second,
 	})
 	if err != nil {
 		log.Printf("traffic session retention failed: days=%d err=%v", days, err)
@@ -8993,6 +8994,30 @@ func cleanupTrafficSessions(cfg *Config) {
 	}
 	if deleted > 0 {
 		log.Printf("traffic session retention: removed=%d days=%d cutoff=%s", deleted, days, cutoff.Format(time.RFC3339))
+	}
+}
+
+// cleanupAgentIngestionAudit keeps the per-ingest auth audit bounded. It is
+// separate from the 180-day event retention: audit rows are high-volume and
+// only useful for recent abuse investigation.
+func cleanupAgentIngestionAudit(cfg *Config) {
+	if cfg == nil || cfg.DBPool == nil {
+		return
+	}
+	cutoff := time.Now().AddDate(0, -30, 0)
+	deleted, err := deleteBeforeInBatches(context.Background(), postgresDeleteFn(cfg.DBPool), retentionBatchRun{
+		target:       retentionTarget{table: "agent_ingestion_audit", timeColumn: "occurred_at"},
+		cutoff:       cutoff,
+		batchSize:    retentionDeleteBatchSize,
+		maxBatches:   retentionDeleteMaxBatches,
+		batchTimeout: 30 * time.Second,
+	})
+	if err != nil {
+		log.Printf("agent ingestion audit retention failed: cutoff=%s err=%v", cutoff.Format(time.RFC3339), err)
+		return
+	}
+	if deleted > 0 {
+		log.Printf("agent ingestion audit retention: removed=%d cutoff=%s", deleted, cutoff.Format(time.RFC3339))
 	}
 }
 
