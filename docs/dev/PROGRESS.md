@@ -3,6 +3,34 @@
 > 每个 Task 完成后追加一条记录：日期 / Task / 变更 / 测试 / 风险 / 回滚。
 > 更细的任务状态见 `WORKQUEUE.md`。
 
+## 2026-12-20 PVE LXC 迁移
+
+### 平台迁移到 pve06 LXC（DONE / 镜像口待网络侧接入）
+
+- 新容器：`pve06` CTID 100，`lyflow-mirror`，8 核 / 16GB 内存 / 4GB swap，
+  `local-lvm` 200G（已用 ~35G），Ubuntu 24.04 模板。
+- 网络：管理口 `eth0` = `vmbr1` tag 500 `10.1.18.125/24`（沿用原 IP，gw `10.1.18.1`）；
+  镜像口 `mirror0` = `vmbr1` trunks `404;405;500;880`；`.env` 的
+  `MANAGEMENT_INTERFACE` 改为 `eth0`。
+- Docker-in-LXC：`unprivileged: 1`、`features nesting=1,keyctl=1`、
+  `lxc.apparmor.profile: unconfined`、`lxc.cgroup2.devices.allow: a`、
+  `lxc.cap.drop:` 空、`lxc.mount.auto: proc:rw sys:rw`，并用
+  `lxc.mount.entry: /dev/null sys/module/apparmor/parameters/enabled` 屏蔽
+  Docker 29 的 AppArmor 检测；compose override 给 9 个服务加
+  `security_opt: ["apparmor=unconfined"]`。
+- 数据：复制 8 个在用镜像与 11 个命名卷（PG/Redis/ClickHouse 等）、
+  `/opt/ly-flow-platform`、`/opt/lyflow-backup`、4 个 lyflow systemd unit/timer、
+  `/usr/local/bin/lyflow-*` 与 logrotate 配置；`docker compose up -d` 后
+  9/9 healthy，`/api/v1/health` healthy，首页 200；`pct reboot 100` 后全部自动恢复
+  （Redis 加载 AOF 约 107 秒，security-engine 自动等待恢复）。
+- 日志轮转：compose 容器日志 `json-file 20m×5`（9 容器已核验）；daemon 默认 20m×3；
+  journald 200M/30 天；EVE 每小时轮转保留 48 份；`logrotate.timer` 每日；
+  `/var/log/lyflow/hourly` 90 天清理（tmpfiles）；4 个 lyflow timer 全部 enabled。
+- 旧 VM 保留在 `10.1.18.163`（容器已 stop、timer 已 disable）用于回滚。
+- 遗留：PVE 业务 trunk 当前没有原 ESXi 的镜像（SPAN）流量，`mirror0` 仅见广播；
+  需网络侧把镜像源引到 PVE 节点并放行对应 VLAN/promisc 后 Suricata 才能恢复真实流量检测。
+- 详细记录：`docs/dev/LXC-MIGRATION-2026-12-20.md`。
+
 ## 2026-12-20
 
 ### Linux IO 报错巡检与 ClickHouse 连通性回归修复（DONE / 遗留 P1）
