@@ -3,6 +3,45 @@
 > 每个 Task 完成后追加一条记录：日期 / Task / 变更 / 测试 / 风险 / 回滚。
 > 更细的任务状态见 `WORKQUEUE.md`。
 
+## 2026-12-20
+
+### Linux IO 报错巡检与 ClickHouse 连通性回归修复（DONE / 遗留 P1）
+
+- dmesg `I/O error, dev fd0, sector 0 op 0x0:(READ)`：
+  - fd0 为虚拟机软驱，无介质；数据盘 `sda`/ext4 无 I/O error、无 read-only
+    remount，`/proc/mounts` 正常；
+  - 由开机 1.44M 软驱探测和周期性可移动设备探测（udisks2 / fwupd 等）触发，
+    与应用数据盘无关；
+  - `.125` 写入 `/etc/modprobe.d/blacklist-floppy.conf`（`blacklist floppy` +
+    `install floppy /bin/true`），`modprobe -r floppy`、`update-initramfs -u`，
+    `/dev/fd0` 已消失。
+- 发现并修复 ClickHouse 监听地址回归：
+  - `docker-compose.yml` 把 `deploy/clickhouse/config.d` 只读挂载到
+    `/etc/clickhouse-server/config.d`，覆盖了镜像自带的
+    `docker_related_config.xml`；12-11 重建 clickhouse 后未配置 `listen_host`，
+    只监听 127.0.0.1，容器网络访问 `clickhouse:8123` 报 connection refused；
+  - 结果：12-11 ~10:00Z 起 `lyflow_traffic_sessions` 停写（12-12~12-19 无数据，
+    12-11 仅 17.6 万行），`/api/v1/health` 的 clickhouse=error；
+  - 新增 `deploy/clickhouse/config.d/docker_related_config.xml`（与官方镜像一致：
+    `listen_host ::`、`0.0.0.0`、`listen_try 1`），`.125` 已同步并重建 clickhouse；
+  - 复验：`/api/v1/health` healthy，clickhouse/postgres/redis 全 ok；
+    `sessions:semantic` lag 314k 且持续下降（净 -6/s），12-20 已入库 1.6 万行；
+    spool 不再增长（349,096）。
+- 当前 IO 画像（非硬件故障）：
+  - `sda` 利用率 70–86%，iowait 20–45%，load ~8（8 vCPU）；
+  - 主要写入方 ClickHouse（约 11 MB/s）：`lyflow_traffic_sessions` 逐条 INSERT，
+    15 分钟新增 17,268 个 part、4,298 次合并（合并 3.22 GiB），single-row insert
+    造成持续 merge 放大；
+  - Redis 3.56G/5G（noeviction），AOF 1.83G；系统日志表 TTL 仍生效。
+- 备份：`/opt/lyflow-backup` 仅有 12-11 的 PG 203MB dump 与 CH 10.6GB 备份，
+  无定时备份 timer/cron（后续项）。
+- 遗留 P1（下一步）：
+  1. `ly-server` 容器 `/tmp/lyflow-transport-spool/server-main-consumer/pending`
+     349,096 个 spool 文件（1.4GB 磁盘块），consumer 侧无重放路径；容器重建会丢失，
+     需先加宿主挂载/备份，再实现 spool 重放；
+  2. `persistTrafficSession` 批量化/缓冲，消除单条 INSERT 的 part/merge 风暴；
+  3. 补定时备份（PG + CH）timer。
+
 ## 2026-12-11
 
 ### 深度巡检 P0–P2 收口（DONE）

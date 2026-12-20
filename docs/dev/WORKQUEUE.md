@@ -137,3 +137,14 @@
 
 详见 `PROGRESS.md` 2026-12-04 和两份设计文档。后续 P0/P1（`/metrics`、
 health/readiness、查询下推）仍按设计文档推进。
+
+## 2026-12-20：IO 巡检与 ClickHouse 回归
+
+| ID | 任务 | 状态 | 验收 |
+|---|---|---|---|
+| R21 | 定位 Linux IO 报错（fd0 软驱探测） | DONE | blacklist floppy，/dev/fd0 消失，sda 无错误 |
+| R22 | 修复 ClickHouse config.d 挂载覆盖 listen_host | DONE | health healthy，traffic_sessions 恢复写入 |
+| R23 | 会话语义流 lag 回追 | IN_PROGRESS | lag 314k 持续下降，spool 不增长 |
+| R24 | consumer spool 349k 文件持久化与重放 | TODO | 宿主卷 + 重放路径，重建不丢失 |
+| R25 | traffic_sessions 批量写入消除 merge 风暴 | TODO | 15 分钟 NewPart 显著下降，iowait < 10% |
+| R26 | 定时备份 timer（PG + CH） | TODO | 每日自动备份并校验 |
