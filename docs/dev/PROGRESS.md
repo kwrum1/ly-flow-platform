@@ -5,6 +5,22 @@
 
 ## 2026-12-20 PVE LXC 迁移
 
+### 清空历史数据，按全新环境启用（DONE）
+
+- 已清理：PostgreSQL 业务库（threat_events/incidents/events/traffic_sessions/users 等全部为空，仅保留新建 admin）、
+  ClickHouse 数据（`lyflow` 库各表 0 行）、Redis（清空重来）、security_engine/agent_center/local_mirror/spool 卷、
+  `rule_lifecycle` 的 history 与旧 candidates（仅保留 active 候选）；
+  `.sisyphus` 历史 EVE 日志与 ingest state、`/var/log/lyflow/hourly`、`/opt/lyflow-backup/*`、
+  旧 `.env.bak*`/compose/scripts 备份、journald 历史。
+- 保留：镜像与代码、`rules/` 当前规则、`policy_trust` 信任密钥、`rule_lifecycle/active-manifest.json` 及当前候选、
+  `mirror-capture-config.json`。镜像口 `mirror0` 为 VLAN1000，管理口 `eth0` 为 VLAN500 `10.1.18.125/24`。
+- 修复全新库首次启动：`init-db.sql` 缺少 `threat_events` 等运行期表，导致 ly-server 在
+  `EnsureThreatEventTriageSchema` 处退出；已预先执行 `server/cmd/schema.go` 中的
+  `coreSchema`/`assetSchema`/`rulePlatformSchema`/`xdrV2Schema`（23 张表）再启动，
+  9/9 容器 healthy，`/api/v1/health` healthy，transport 全 0，admin 登录成功
+  （`needs_password_change=true`），磁盘已用 6.5G/200G。
+- 旧 VM `10.1.18.163` 当前网络不可达（ping/SSH 超时），未对其做清理。
+
 ### 平台迁移到 pve06 LXC（DONE / 镜像口待网络侧接入）
 
 - 新容器：`pve06` CTID 100，`lyflow-mirror`，8 核 / 16GB 内存 / 4GB swap，
