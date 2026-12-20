@@ -10,7 +10,7 @@
 - 新容器：`pve06` CTID 100，`lyflow-mirror`，8 核 / 16GB 内存 / 4GB swap，
   `local-lvm` 200G（已用 ~35G），Ubuntu 24.04 模板。
 - 网络：管理口 `eth0` = `vmbr1` tag 500 `10.1.18.125/24`（沿用原 IP，gw `10.1.18.1`）；
-  镜像口 `mirror0` = `vmbr1` trunks `404;405;500;880`；`.env` 的
+  镜像口 `mirror0` = `vmbr1` tag `1000`（与 pve01 停机 VM 204/205 的 net1 一致，pve06 bridge-vids 已补 1000）；`.env` 的
   `MANAGEMENT_INTERFACE` 改为 `eth0`。
 - Docker-in-LXC：`unprivileged: 1`、`features nesting=1,keyctl=1`、
   `lxc.apparmor.profile: unconfined`、`lxc.cgroup2.devices.allow: a`、
@@ -27,8 +27,8 @@
   journald 200M/30 天；EVE 每小时轮转保留 48 份；`logrotate.timer` 每日；
   `/var/log/lyflow/hourly` 90 天清理（tmpfiles）；4 个 lyflow timer 全部 enabled。
 - 旧 VM 保留在 `10.1.18.163`（容器已 stop、timer 已 disable）用于回滚。
-- 遗留：PVE 业务 trunk 当前没有原 ESXi 的镜像（SPAN）流量，`mirror0` 仅见广播；
-  需网络侧把镜像源引到 PVE 节点并放行对应 VLAN/promisc 后 Suricata 才能恢复真实流量检测。
+- 遗留：`mirror0` 已按 PVE 上两台停机 VM（204/205）的 net1 配成 VLAN1000（TAP 镜像口），
+  镜像流量由用户后续统一推送；当前 VLAN1000 无流量，Suricata 暂无真实业务流量。
 - 详细记录：`docs/dev/LXC-MIGRATION-2026-12-20.md`。
 
 ## 2026-12-20

@@ -12,7 +12,7 @@
 | 根盘 | `local-lvm:vm-100-disk-0` 200G（thin） | 迁移后已用约 35G（含 11G 旧备份），约 5 倍余量 |
 | 模板/系统 | `local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst` | 与原机 Ubuntu 24.04 一致 |
 | 管理口 | `net0: name=eth0,bridge=vmbr1,tag=500,ip=10.1.18.125/24,gw=10.1.18.1` | VLAN500 原业务网；沿用原 IP，前端/Agent 无需改地址 |
-| 镜像口 | `net1: name=mirror0,bridge=vmbr1,trunks=404;405;500;880` | Suricata / local-mirror 捕获口；接口名与原 `.env` 匹配 |
+| 镜像口 | `net1: name=mirror0,bridge=vmbr1,tag=1000` | 与 pve01 上停机 VM `204 waf198` / `205 bds199` 的 `net1 tag=1000` 保持一致（TAP 镜像口）；pve06 `vmbr1` 的 `bridge-vids` 已补 `1000` |
 | 其他 | `features: nesting=1,keyctl=1`、`unprivileged: 1`、`onboot: 1` | Docker-in-LXC |
 
 容器内 Docker 兼容配置（写入 `/etc/pve/nodes/pve06/lxc/100.conf`）：
@@ -59,10 +59,8 @@ lxc.mount.entry: /dev/null sys/module/apparmor/parameters/enabled none bind,ro,c
 
 ## 4. 遗留：镜像口流量
 
-- LXC 的 `mirror0` 已存在并 up，但 PVE 业务 trunk（`vmbr1`/BAGG3）只承载
-  404/405/500/880 的普通业务流量，**没有原 ESXi 的镜像（SPAN）流量**。
-  目前 `mirror0` 仅能看到本 VLAN 的广播/多播（约 0.6MB/8k 包）。
-- 需要网络侧把原镜像源（原 `mirror0` 收到的带 VLAN tag 的镜像流量）引到 PVE 节点
-  （如核心/旧华三 SPAN 到 PVE 上联，或按 PVE 规划以独立 VLAN 送入 `vmbr1`），
-  并在 PVE 侧把容器 `mirror0` 对应 veth 设为 promisc/允许相应 VLAN；
-  完成后 Suricata/local-mirror 即可恢复真实流量检测。
+- LXC 的 `mirror0` 已按 pve01 上两台停机 VM（`204 waf198`、`205 bds199`）的
+  `net1` 配成 `bridge=vmbr1,tag=1000`，PVE `veth100i1` 为 `1000 PVID Egress Untagged`；
+  用户后续统一推送镜像流量。当前 VLAN1000 尚无镜像流量，`mirror0` 收不到业务报文属预期。
+- 推送后如仍看不到真实流量，再检查 PVE 侧 veth 的 promisc / 网卡镜像口配置；
+  不需要再改 LXC 接口配置。
