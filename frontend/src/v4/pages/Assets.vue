@@ -1,5 +1,5 @@
 <template>
-  <section class="v-page">
+  <section class="v-page" :class="{ 'is-defense': tab === 'defense' }">
     <header class="v-head">
       <div>
         <p class="v-eyebrow">ASSET OPERATIONS</p>
@@ -129,7 +129,7 @@
     </article>
 
     <!-- defense -->
-    <article v-else-if="tab === 'defense'" class="v-panel">
+    <article v-else-if="tab === 'defense'" class="v-panel defense-panel">
       <div class="v-panel-head">
         <div class="v-panel-title">防御能力</div>
         <span class="v-panel-meta">
@@ -1090,9 +1090,31 @@ onUnmounted(() => {
 .advanced { margin-top: 12px; }
 .advanced summary { cursor: pointer; color: var(--v-ink-2); font-size: 12px; font-weight: 600; }
 
+/* Defense tab: keep the whole page in a comfortable reading column, centred
+   on wide monitors, and tighten the vertical rhythm so cards and tables do
+   not feel stretched. */
+.v-page.is-defense { width: 100%; max-width: 1180px; margin: 0 auto; gap: 12px; }
+.v-page.is-defense .v-head p { max-width: 720px; }
+.v-page.is-defense .v-grid { gap: 10px; }
+
+.defense-panel .v-panel-head { min-height: 44px; padding: 0 16px; }
+.defense-panel .v-panel-body { padding: 14px 16px; }
+.defense-panel .v-panel-body > * + * { margin-top: 10px; }
+.defense-panel .v-stat { padding: 12px 14px; gap: 4px; }
+.defense-panel .v-stat-value { font-size: 22px; }
+.defense-panel .v-stat-note { font-size: 11px; }
+.defense-panel .v-notice,
+.defense-panel .v-error { padding: 8px 12px; }
+.defense-panel .v-table th { height: 36px; padding: 0 12px; }
+.defense-panel .v-table td { height: 44px; padding: 0 12px; }
+.defense-panel > .v-table-wrap { border-top: 1px solid var(--v-line); }
+.defense-panel .notes { display: grid; gap: 4px; margin: 0; padding-left: 16px; color: var(--v-ink-3); font-size: 11.5px; line-height: 1.7; }
+
 .defense-section { border-top: 1px solid var(--v-line); }
-.defense-form { margin-bottom: 4px; }
-.defense-form .v-field { min-width: 132px; }
+.defense-section > .v-panel-head { min-height: 42px; padding: 0 16px; }
+.defense-section > .v-panel-body { padding: 12px 16px 14px; }
+.defense-form { margin-bottom: 2px; gap: 10px; }
+.defense-form .v-field { min-width: 118px; }
 .session-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

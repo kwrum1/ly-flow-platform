@@ -42,6 +42,19 @@
   2. `persistTrafficSession` 批量化/缓冲，消除单条 INSERT 的 part/merge 风暴；
   3. 补定时备份（PG + CH）timer。
 
+### 资产运维 · 防御能力页压缩居中（DONE）
+
+- `Assets.vue`：防御能力 tab 的根容器加 `is-defense`，整页限制
+  `max-width: 1180px` 居中；面板内间距收紧（panel-head 44px、body 14/16px、
+  统计卡片 12/14px 且数值 22px、表格行高 36/44px、notice 8/12px、
+  表单字段 `min-width: 118px`、底部说明 `.notes` 紧凑样式），服务器模式表补顶部分隔线。
+- 验证：`npm run build` 通过；`.125` 以 `FROM ly-flow/frontend:v1.2.0` 加新 dist
+  构建 `ly-flow/frontend:v1.2.0-ui1`，`.env` 切换后重建 ly-vis：
+  `Up (healthy)`、restart=0、首页 200，新资源 `index-DqEYsSil.js` /
+  `Assets-D98e2uo9.js` / `Assets-IbH5ZKRA.css` 均 200。
+- 回滚：`.env` 恢复 `LY_FRONTEND_IMAGE=ly-flow/frontend:v1.2.0` 后
+  `docker compose up -d ly-vis`（旧镜像保留）。
+
 ## 2026-12-11
 
 ### 深度巡检 P0–P2 收口（DONE）
