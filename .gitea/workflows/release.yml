@@ -49,9 +49,47 @@ jobs:
           fi
           [ -n "$id" ] || { echo "cannot resolve release: $resp" >&2; exit 1; }
 
+          download_asset() {
+            name="$1"; url="$2"; size="$3"
+            out="release/${name}"
+            rm -f "${out}".part.* "${out}".fail.*
+            chunk=$((16 * 1024 * 1024))
+            parts=$(( (size + chunk - 1) / chunk ))
+            echo "parallel downloading ${name} (${size} bytes, ${parts} chunks)"
+            i=0
+            while [ "$i" -lt "$parts" ]; do
+              batch=0
+              while [ "$batch" -lt 8 ] && [ "$i" -lt "$parts" ]; do
+                (
+                  start=$((i * chunk)); end=$((start + chunk - 1))
+                  [ "$end" -ge "$size" ] && end=$((size - 1))
+                  tmp="${out}.part.${i}"; ok=0
+                  for src in "https://gh-proxy.com/${url}" "${url}" "https://ghproxy.net/${url}"; do
+                    if curl -fsSL --max-time 900 --retry 1 --retry-delay 3 \
+                         --connect-timeout 20 --speed-limit 1024 --speed-time 45 \
+                         -r "${start}-${end}" -o "${tmp}" "${src}"; then
+                      ok=1; break
+                    fi
+                  done
+                  [ "${ok}" = 1 ] || { touch "${out}.fail.${i}"; }
+                ) &
+                i=$((i + 1)); batch=$((batch + 1))
+              done
+              wait
+            done
+            if ls "${out}".fail.* >/dev/null 2>&1; then
+              rm -f "${out}".part.* "${out}".fail.*
+              return 1
+            fi
+            : > "${out}"
+            j=0
+            while [ "$j" -lt "$parts" ]; do cat "${out}.part.${j}" >> "${out}"; j=$((j + 1)); done
+            rm -f "${out}".part.*
+            [ "$(stat -c%s "${out}")" = "${size}" ]
+          }
           release_json=$(curl -fsS -H "Authorization: token ${TOKEN}" "${api}/releases/${id}")
-          jq -r '.assets[] | [.name, .browser_download_url, .digest] | @tsv' /tmp/gh-release.json |
-          while IFS=$'\t' read -r name url digest; do
+          jq -r '.assets[] | [.name, .browser_download_url, .digest, (.size | tostring)] | @tsv' /tmp/gh-release.json |
+          while IFS=$'\t' read -r name url digest size; do
             want="${digest#sha256:}"
             got=""
             existing_url=$(printf '%s' "$release_json" | jq -r --arg n "${name}" '.assets[] | select(.name == $n) | .browser_download_url' | head -1)
@@ -67,17 +105,20 @@ jobs:
               fi
             fi
             echo "downloading ${name}"
-            downloaded=0
-            for src in "${url}" "https://gh-proxy.com/${url}" "https://ghproxy.net/${url}" "https://ghproxy.cc/${url}"; do
-              echo "trying ${src}"
-              if curl -fsSL --max-time 1800 --retry 2 --retry-delay 5 \
-                   --connect-timeout 20 --speed-limit 1024 --speed-time 45 \
-                   -o "release/${name}" "${src}"; then
-                downloaded=1
-                break
-              fi
-            done
-            [ "${downloaded}" = 1 ] || { echo "all mirrors failed for ${name}" >&2; exit 1; }
+            if ! download_asset "${name}" "${url}" "${size}"; then
+              echo "parallel ranges failed for ${name}, trying single stream"
+              downloaded=0
+              for src in "https://gh-proxy.com/${url}" "${url}" "https://ghproxy.net/${url}"; do
+                echo "trying ${src}"
+                if curl -fsSL --max-time 1800 --retry 2 --retry-delay 5 \
+                     --connect-timeout 20 --speed-limit 1024 --speed-time 45 \
+                     -o "release/${name}" "${src}"; then
+                  downloaded=1
+                  break
+                fi
+              done
+              [ "${downloaded}" = 1 ] || { echo "all mirrors failed for ${name}" >&2; exit 1; }
+            fi
             got=$(sha256sum "release/${name}" | cut -d' ' -f1)
             [ "${want}" = "${got}" ] || { echo "digest mismatch for ${name}: want ${want} got ${got}" >&2; exit 1; }
             gzip -t "release/${name}"
