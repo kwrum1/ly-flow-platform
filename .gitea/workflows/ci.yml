@@ -48,6 +48,8 @@ jobs:
       # `ubuntu-latest:host`, so this job executes on the host and sees the
       # host's docker daemon directly.
       - name: Suricata test image
+        env:
+          SURICATA_BASE_IMAGE: docker.io/jasonish/suricata@sha256:73cf099d6299f75dda2d9d6edcfb8238b7a7322566d6189a69d46442a366b7fa
         run: |
           set -euo pipefail
           if docker image inspect ly-flow/suricata-profile:v67 >/dev/null 2>&1; then
