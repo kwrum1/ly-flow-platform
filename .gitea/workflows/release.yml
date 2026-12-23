@@ -13,6 +13,9 @@ concurrency:
   group: release-gitea-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  GITEA_URL: http://10.88.0.55:10000
+
 jobs:
   mirror:
     runs-on: ubuntu-latest
@@ -31,7 +34,7 @@ jobs:
           else
             VERSION="${GITHUB_REF_NAME}"
           fi
-          api="http://10.1.18.100:10000/api/v1/repos/${GITHUB_REPOSITORY}"
+          api="${GITEA_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
           mkdir -p release
           curl -fsS --max-time 60 -H 'Accept: application/vnd.github+json' \
             "https://api.github.com/repos/kwrum1/ly-flow-platform/releases/tags/latest-server" \

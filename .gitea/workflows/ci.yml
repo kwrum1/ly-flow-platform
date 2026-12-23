@@ -10,6 +10,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GITEA_URL: http://10.88.0.55:10000
+
 jobs:
   fast-checks:
     runs-on: ubuntu-latest
@@ -21,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           git init -q .
-          git remote add origin "http://10.1.18.100:10000/${GITHUB_REPOSITORY}.git"
+          git remote add origin "http://${GITEA_URL#http://}/${GITHUB_REPOSITORY}.git"
           git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout -q FETCH_HEAD
       - name: Environment
