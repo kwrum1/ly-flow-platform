@@ -39,23 +39,6 @@ jobs:
           curl -fsS --max-time 60 -H 'Accept: application/vnd.github+json' \
             "https://api.github.com/repos/kwrum1/ly-flow-platform/releases/tags/latest-server" \
             -o /tmp/gh-release.json
-          jq -r '.assets[] | [.name, .browser_download_url, .digest] | @tsv' /tmp/gh-release.json |
-          while IFS=$'\t' read -r name url digest; do
-            echo "downloading ${name}"
-            if ! curl -fsSL --max-time 1800 --retry 3 --retry-delay 5 \
-                 --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
-                 -o "release/${name}" "https://gh-proxy.com/${url}"; then
-              echo "gh-proxy download failed, retrying direct"
-              curl -fsSL --max-time 1800 --retry 3 --retry-delay 5 \
-                --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
-                -o "release/${name}" "${url}"
-            fi
-            want="${digest#sha256:}"
-            got=$(sha256sum "release/${name}" | cut -d' ' -f1)
-            [ "${want}" = "${got}" ] || { echo "digest mismatch for ${name}: want ${want} got ${got}" >&2; exit 1; }
-            gzip -t "release/${name}"
-            echo "${name} ok $(stat -c%s "release/${name}") bytes"
-          done
 
           resp=$(curl -sS -X POST -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" \
             -d "{\"tag_name\":\"${VERSION}\",\"name\":\"LyFlow ${VERSION}\",\"body\":\"与 GitHub latest-server 一致的 AMD64/ARM64 一键部署包。\"}" \
@@ -65,6 +48,41 @@ jobs:
             id=$(curl -sS -H "Authorization: token ${TOKEN}" "${api}/releases/tags/${VERSION}" | jq -r '.id // empty')
           fi
           [ -n "$id" ] || { echo "cannot resolve release: $resp" >&2; exit 1; }
+
+          release_json=$(curl -fsS -H "Authorization: token ${TOKEN}" "${api}/releases/${id}")
+          jq -r '.assets[] | [.name, .browser_download_url, .digest] | @tsv' /tmp/gh-release.json |
+          while IFS=$'\t' read -r name url digest; do
+            want="${digest#sha256:}"
+            got=""
+            existing_url=$(printf '%s' "$release_json" | jq -r --arg n "${name}" '.assets[] | select(.name == $n) | .browser_download_url' | head -1)
+            if [ -n "${existing_url}" ]; then
+              echo "checking existing Gitea asset ${name}"
+              if curl -fsSL --max-time 300 -H "Authorization: token ${TOKEN}" -o "release/${name}" "${existing_url}"; then
+                got=$(sha256sum "release/${name}" | cut -d' ' -f1)
+              fi
+              if [ "${got}" = "${want}" ]; then
+                echo "${name} already current (sha256 ${want})"
+                gzip -t "release/${name}"
+                continue
+              fi
+            fi
+            echo "downloading ${name}"
+            downloaded=0
+            for src in "${url}" "https://gh-proxy.com/${url}" "https://ghproxy.net/${url}" "https://ghproxy.cc/${url}"; do
+              echo "trying ${src}"
+              if curl -fsSL --max-time 1800 --retry 2 --retry-delay 5 \
+                   --connect-timeout 20 --speed-limit 1024 --speed-time 45 \
+                   -o "release/${name}" "${src}"; then
+                downloaded=1
+                break
+              fi
+            done
+            [ "${downloaded}" = 1 ] || { echo "all mirrors failed for ${name}" >&2; exit 1; }
+            got=$(sha256sum "release/${name}" | cut -d' ' -f1)
+            [ "${want}" = "${got}" ] || { echo "digest mismatch for ${name}: want ${want} got ${got}" >&2; exit 1; }
+            gzip -t "release/${name}"
+            echo "${name} ok $(stat -c%s "release/${name}") bytes"
+          done
 
           curl -sS -H "Authorization: token ${TOKEN}" "${api}/releases/${id}" |
             jq -r '.assets[] | [.id, .name] | @tsv' |
